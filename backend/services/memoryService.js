@@ -152,3 +152,59 @@ export const deleteMemory = async (memoryId, userId) => {
     throw error;
   }
 };
+
+export const updateMemory = async (memoryId, userId, updates) => {
+  try {
+    // 1. Find memory belonging to this user
+    const memory = await Memory.findOne({
+      _id: memoryId,
+      userId,
+    });
+
+    if (!memory) {
+      return null;
+    }
+
+    // 2. Prepare updated values
+    const updatedText = updates.text ?? memory.text;
+    const updatedTopic = updates.topic ?? memory.topic;
+    const updatedSourceType = updates.sourceType ?? memory.sourceType;
+
+    // 3. Generate a new embedding
+    const vector = await generateEmbedding(updatedText);
+
+    // 4. Update the existing Qdrant point
+    await qdrant.upsert(COLLECTION_NAME, {
+      points: [
+        {
+          id: memory.qdrantPointId,
+          vector,
+          payload: {
+            userId: userId.toString(),
+            mongoMemoryId: memory._id.toString(),
+            text: updatedText,
+            topic: updatedTopic,
+            sourceType: updatedSourceType,
+            createdAt: memory.createdAt.toISOString(),
+          },
+        },
+      ],
+      wait: true,
+    });
+
+    // 5. Update MongoDB document
+    memory.text = updatedText;
+    memory.topic = updatedTopic;
+    memory.sourceType = updatedSourceType;
+
+    await memory.save();
+
+    return memory;
+  } catch (error) {
+    console.error("Update memory service error:", error);
+    throw error;
+  }
+};
+
+
+

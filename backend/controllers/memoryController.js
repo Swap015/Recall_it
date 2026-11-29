@@ -2,8 +2,10 @@ import {
   saveMemory,
   searchMemories,
   deleteMemory,
+  updateMemory,
 } from "../services/memoryService.js";
 import Memory from "../models/Memory.js";
+import mongoose from "mongoose";
 
 // POST: Create a new memory
 export const createMemory = async (req, res) => {
@@ -149,5 +151,86 @@ export const removeMemory = async (req, res) => {
   }
 };
 
+export const updateMemoryController = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user.userId;
 
+    // Check whether the ID is valid
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid memory ID",
+      });
+    }
 
+    const { text, topic, sourceType } = req.body;
+
+    // Prepare only the fields we allow users to update
+    const updates = {};
+
+    if (text !== undefined) {
+      if (typeof text !== "string" || !text.trim()) {
+        return res.status(400).json({
+          success: false,
+          message: "Memory text cannot be empty",
+        });
+      }
+
+      updates.text = text.trim();
+    }
+
+    if (topic !== undefined) {
+      if (typeof topic !== "string") {
+        return res.status(400).json({
+          success: false,
+          message: "Topic must be a string",
+        });
+      }
+
+      updates.topic = topic.trim() || "General";
+    }
+
+    if (sourceType !== undefined) {
+      const allowedTypes = ["note", "text", "pdf", "youtube"];
+
+      if (!allowedTypes.includes(sourceType)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid source type",
+        });
+      }
+
+      updates.sourceType = sourceType;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid fields provided for update",
+      });
+    }
+
+    const updatedMemory = await updateMemory(id, userId, updates);
+
+    if (!updatedMemory) {
+      return res.status(404).json({
+        success: false,
+        message: "Memory not found",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Memory updated successfully",
+      data: updatedMemory,
+    });
+  } catch (error) {
+    console.error("Update memory controller error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update memory",
+    });
+  }
+};
