@@ -19,13 +19,32 @@ function Memories() {
     const [search, setSearch] = useState("");
     const [deletingId, setDeletingId] = useState(null);
     const [editingId, setEditingId] = useState(null);
-
     const [editForm, setEditForm] = useState({
         text: "",
         topic: "",
     });
 
     const [saving, setSaving] = useState(false);
+
+    const [topicFilter, setTopicFilter] = useState("all");
+    const [sourceFilter, setSourceFilter] = useState("all");
+
+
+    // Get unique topics from memories
+    const topics = [
+        ...new Map(
+            memories.map((memory) => {
+                const topic = (memory.topic || "General").trim();
+
+                return [topic.toLowerCase(), topic];
+            })
+        ).values()
+    ];
+
+    // Get unique source types from memories
+    const sourceTypes = [
+        ...new Set(memories.map((memory) => memory.sourceType))
+    ];
 
     // Fetch memories
     useEffect(() => {
@@ -151,10 +170,20 @@ function Memories() {
     const filteredMemories = memories.filter((memory) => {
         const searchText = search.toLowerCase();
 
-        return (
+        const matchesSearch =
             memory.text?.toLowerCase().includes(searchText) ||
-            memory.topic?.toLowerCase().includes(searchText)
-        );
+            memory.topic?.toLowerCase().includes(searchText);
+
+        const matchesTopic =
+            topicFilter === "all" ||
+            (memory.topic || "General").trim().toLowerCase() ===
+            topicFilter.trim().toLowerCase();
+
+        const matchesSource =
+            sourceFilter === "all" ||
+            memory.sourceType === sourceFilter;
+
+        return matchesSearch && matchesTopic && matchesSource;
     });
 
     return (
@@ -207,6 +236,53 @@ function Memories() {
 
                 </div>
 
+                {/* Memory Filters */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
+
+                    {/* Topic Filter */}
+                    <div>
+                        <label className="block text-sm text-slate-400 mb-2">
+                            Filter by Topic
+                        </label>
+
+                        <select
+                            value={topicFilter}
+                            onChange={(e) => setTopicFilter(e.target.value)}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-xl p-3 text-white outline-none focus:border-indigo-500"
+                        >
+                            <option value="all">All Topics</option>
+
+                            {topics.map((topic) => (
+                                <option key={topic} value={topic}>
+                                    {topic}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    {/* Source Filter */}
+                    <div>
+                        <label className="block text-sm text-slate-400 mb-2">
+                            Filter by Source
+                        </label>
+
+                        <select
+                            value={sourceFilter}
+                            onChange={(e) => setSourceFilter(e.target.value)}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-xl p-3 text-white outline-none focus:border-indigo-500"
+                        >
+                            <option value="all">All Sources</option>
+
+                            {sourceTypes.map((source) => (
+                                <option key={source} value={source}>
+                                    {source}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                </div>
+
                 {/* Error */}
                 {error && (
                     <p className="text-red-400 mb-5">
@@ -231,7 +307,9 @@ function Memories() {
                         />
 
                         <h2 className="text-xl font-semibold">
-                            {search ? "No matching memories" : "No memories yet"}
+                            {memories.length === 0
+                                ? "Start saving your knowledge to RecallIt."
+                                : "Try changing your search or filters."}
                         </h2>
 
                         <p className="text-slate-400 mt-2">
