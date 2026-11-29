@@ -8,6 +8,9 @@ import Dashboard from "./pages/Dashboard";
 import ProtectedRoute from "./components/ProtectedRoute";
 import PublicRoute from "./components/PublicRoute";
 import Memories from "./pages/Memories";
+import Documents from "./pages/Documents";
+import Search from "./pages/Search";
+
 
 function App() {
   return (
@@ -20,9 +23,13 @@ function App() {
       </Route>
 
       {/* Protected routes */}
+
       <Route element={<ProtectedRoute />}>
+
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/memories" element={<Memories />} />
+        <Route path="/documents" element={<Documents />} />
+        <Route path="/search" element={<Search />} />
       </Route>
 
       {/* Default route */}

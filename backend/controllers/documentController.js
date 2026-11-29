@@ -2,6 +2,10 @@ import mongoose from "mongoose";
 import DocumentChunk from "../models/DocumentChunk.js";
 import { processPdfDocument } from "../services/documentService.js";
 import Document from "../models/Document.js";
+import { unlink } from "node:fs/promises";
+import { deleteDocumentVectors } from "../services/documentVectorService.js";
+
+import { searchDocuments } from "../services/documentSearchService.js";
 
 export const uploadDocument = async (req, res) => {
   try {
@@ -108,4 +112,120 @@ export const getDocumentById = async (req, res) => {
       message: "Failed to fetch document.",
     });
   }
+};
+
+export const deleteDocument = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const { documentId } = req.params;
+
+    if (!mongoose.isValidObjectId(documentId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid document ID.",
+      });
+    }
+
+    const document = await Document.findOne({
+      _id: documentId,
+      userId,
+    });
+
+    if (!document) {
+      return res.status(404).json({
+        success: false,
+        message: "Document not found.",
+      });
+    }
+
+    const chunks = await DocumentChunk.find({
+      documentId,
+      userId,
+    });
+
+    // Delete vectors from Qdrant
+    await deleteDocumentVectors(chunks);
+
+    // Delete chunks from MongoDB
+    await DocumentChunk.deleteMany({
+      documentId,
+      userId,
+    });
+
+    // Delete document from MongoDB
+    await Document.deleteOne({
+      _id: documentId,
+      userId,
+    });
+
+    // Delete original PDF from local storage
+    if (document.filePath) {
+      try {
+        await unlink(document.filePath);
+      } catch (error) {
+        if (error.code !== "ENOENT") {
+          console.error("PDF file deletion failed:", error);
+        }
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Document deleted successfully.",
+    });
+  } catch (error) {
+    console.error("Delete document error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to delete document.",
+    });
+  }
+};
+
+
+
+export const searchUserDocuments = async (req, res) => {
+    try {
+        const userId = req.user.userId;
+        const query = req.query.q?.trim();
+
+        if (!query) {
+            return res.status(400).json({
+                success: false,
+                message: "Please provide a search query.",
+            });
+        }
+
+        if (query.length > 1000) {
+            return res.status(400).json({
+                success: false,
+                message: "Search query is too long.",
+            });
+        }
+
+        const requestedLimit = Number(req.query.limit) || 5;
+        const limit = Math.min(Math.max(requestedLimit, 1), 20);
+
+        const results = await searchDocuments(
+            query,
+            userId,
+            limit
+        );
+
+        return res.status(200).json({
+            success: true,
+            query,
+            totalResults: results.length,
+            results,
+        });
+
+    } catch (error) {
+        console.error("Document search error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to search documents.",
+        });
+    }
 };

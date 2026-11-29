@@ -68,6 +68,11 @@ function Dashboard() {
       icon: Network,
       path: "/knowledge-graph",
     },
+    {
+      name: "Documents",
+      path: "/documents",
+      icon: FileText,
+    }
   ];
 
 
