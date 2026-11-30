@@ -10,6 +10,7 @@ import PublicRoute from "./components/PublicRoute";
 import Memories from "./pages/Memories";
 import Documents from "./pages/Documents";
 import Search from "./pages/Search";
+import Chat from "./pages/Chat";
 
 
 function App() {
@@ -30,6 +31,7 @@ function App() {
         <Route path="/memories" element={<Memories />} />
         <Route path="/documents" element={<Documents />} />
         <Route path="/search" element={<Search />} />
+        <Route path="/chat" element={<Chat />} />
       </Route>
 
       {/* Default route */}

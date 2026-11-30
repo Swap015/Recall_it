@@ -5,6 +5,8 @@ import Document from "../models/Document.js";
 import { unlink } from "node:fs/promises";
 import { deleteDocumentVectors } from "../services/documentVectorService.js";
 
+import { generateRagAnswer } from "../services/ragService.js";
+
 import { searchDocuments } from "../services/documentSearchService.js";
 
 export const uploadDocument = async (req, res) => {
@@ -183,49 +185,79 @@ export const deleteDocument = async (req, res) => {
   }
 };
 
-
-
 export const searchUserDocuments = async (req, res) => {
-    try {
-        const userId = req.user.userId;
-        const query = req.query.q?.trim();
+  try {
+    const userId = req.user.userId;
+    const query = req.query.q?.trim();
 
-        if (!query) {
-            return res.status(400).json({
-                success: false,
-                message: "Please provide a search query.",
-            });
-        }
-
-        if (query.length > 1000) {
-            return res.status(400).json({
-                success: false,
-                message: "Search query is too long.",
-            });
-        }
-
-        const requestedLimit = Number(req.query.limit) || 5;
-        const limit = Math.min(Math.max(requestedLimit, 1), 20);
-
-        const results = await searchDocuments(
-            query,
-            userId,
-            limit
-        );
-
-        return res.status(200).json({
-            success: true,
-            query,
-            totalResults: results.length,
-            results,
-        });
-
-    } catch (error) {
-        console.error("Document search error:", error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Failed to search documents.",
-        });
+    if (!query) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a search query.",
+      });
     }
+
+    if (query.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Search query is too long.",
+      });
+    }
+
+    const requestedLimit = Number(req.query.limit) || 5;
+    const limit = Math.min(Math.max(requestedLimit, 1), 20);
+
+    const results = await searchDocuments(query, userId, limit);
+
+    return res.status(200).json({
+      success: true,
+      query,
+      totalResults: results.length,
+      results,
+    });
+  } catch (error) {
+    console.error("Document search error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to search documents.",
+    });
+  }
+};
+
+export const askDocumentQuestion = async (req, res) => {
+  try {
+    const userId = req.user.userId;
+    const question = req.body.question?.trim();
+
+    if (!question) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a question.",
+      });
+    }
+
+    if (question.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Question is too long.",
+      });
+    }
+
+    const result = await generateRagAnswer(question, userId);
+
+    return res.status(200).json({
+      success: true,
+      question,
+      answer: result.answer,
+      sources: result.sources,
+    });
+  } catch (error) {
+    console.error("RAG chatbot error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to generate an answer.",
+    });
+  }
 };

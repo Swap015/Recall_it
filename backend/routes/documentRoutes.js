@@ -5,6 +5,7 @@ import uploadPdf from "../middleware/uploadPdf.js";
 import validatePdf from "../middleware/validatePdf.js";
 
 import {
+  askDocumentQuestion,
   deleteDocument,
   getDocumentById,
   getUserDocuments,
@@ -24,8 +25,9 @@ router.post(
 );
 
 router.get("/", authMiddleware, getUserDocuments);
+router.get("/search", authMiddleware, searchUserDocuments);
 router.get("/:documentId", authMiddleware, getDocumentById);
 router.delete("/:documentId", authMiddleware, deleteDocument);
-router.get("/search", authMiddleware, searchUserDocuments);
+router.post("/ask", authMiddleware, askDocumentQuestion);
 
 export default router;
