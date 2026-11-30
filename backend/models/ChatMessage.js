@@ -29,15 +29,31 @@ const chatMessageSchema = new mongoose.Schema(
 
     sources: [
       {
+        sourceNumber: Number,
+
+        // Identify whether the reference is a PDF or saved memory.
+        sourceType: {
+          type: String,
+          enum: ["pdf", "memory"],
+        },
+
+        // PDF reference fields
         documentId: {
           type: mongoose.Schema.Types.ObjectId,
           ref: "Document",
         },
-
         documentTitle: String,
         pageNumber: Number,
         chunkIndex: Number,
-        sourceNumber: Number,
+
+        // Memory reference fields
+        memoryId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Memory",
+        },
+        memoryTopic: String,
+        memorySourceType: String,
+        memoryCreatedAt: Date,
       },
     ],
   },

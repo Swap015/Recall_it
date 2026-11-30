@@ -11,7 +11,11 @@ import {
     Brain,
     ArrowLeft,
     Plus,
-    Command,
+    Check,
+    X,
+    Pencil,
+    Trash2,
+    History,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import api from "../services/api";
@@ -26,24 +30,28 @@ function Chat() {
     const [error, setError] = useState("");
     const [conversationId, setConversationId] = useState(null);
 
-    useEffect(() => {
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const [conversations, setConversations] = useState([]);
+    const [editingId, setEditingId] = useState(null);
+    const [editingTitle, setEditingTitle] = useState("");
 
+    useEffect(() => {
         const loadLatestConversation = async () => {
             try {
                 const response = await api.get("/conversations");
+                const list = response.data.conversations || [];
 
-                const conversations = response.data.conversations || [];
+                setConversations(list);
 
-                if (conversations.length === 0) return;
+                if (list.length === 0) return;
 
-                const latestConversation = conversations[0];
+                const latest = list[0];
 
                 const chatResponse = await api.get(
-                    `/conversations/${latestConversation._id}`
+                    `/conversations/${latest._id}`
                 );
 
-                setConversationId(latestConversation._id);
-
+                setConversationId(latest._id);
                 setMessages(chatResponse.data.messages || []);
             } catch (error) {
                 console.error("Failed to restore chat:", error);
@@ -51,8 +59,70 @@ function Chat() {
         };
 
         loadLatestConversation();
-
     }, []);
+
+
+    const loadConversations = async () => {
+        try {
+            const response = await api.get("/conversations");
+            setConversations(response.data.conversations || []);
+        } catch (error) {
+            console.error("Failed to load conversations:", error);
+        }
+    };
+
+    const openConversation = async (id) => {
+        try {
+            const response = await api.get(`/conversations/${id}`);
+
+            setConversationId(id);
+            setMessages(response.data.messages || []);
+            setQuestion("");
+            setError("");
+            setHistoryOpen(false);
+        } catch (error) {
+            console.error("Failed to open conversation:", error);
+            setError("Could not open this conversation.");
+        }
+    };
+
+    const renameConversation = async (id) => {
+        if (!editingTitle.trim()) return;
+
+        try {
+            await api.patch(`/conversations/${id}`, {
+                title: editingTitle.trim(),
+            });
+
+            setEditingId(null);
+            setEditingTitle("");
+            await loadConversations();
+        } catch (error) {
+            console.error("Rename failed:", error);
+            setError("Could not rename conversation.");
+        }
+    };
+
+    const deleteConversation = async (id) => {
+        if (!window.confirm("Delete this conversation permanently?")) return;
+
+        try {
+            await api.delete(`/conversations/${id}`);
+
+            setConversations((prev) =>
+                prev.filter((item) => item._id !== id)
+            );
+
+            if (conversationId === id) {
+                setConversationId(null);
+                setMessages([]);
+                setQuestion("");
+            }
+        } catch (error) {
+            console.error("Delete failed:", error);
+            setError("Could not delete conversation.");
+        }
+    };
 
     const handleSend = async (e) => {
         e.preventDefault();
@@ -77,7 +147,7 @@ function Chat() {
                 conversationId,
             });
 
-            setConversationId(response.data.conversationId);
+            await loadConversations();
 
             const data = response.data;
 
@@ -151,7 +221,7 @@ function Chat() {
 
                         <div>
                             <p className="text-sm font-semibold tracking-wide text-white">
-                                RecallIt
+                                Recall-It
                             </p>
                             <p className="text-[10px] tracking-wider text-slate-500">
                                 AI KNOWLEDGE SPACE
@@ -162,12 +232,19 @@ function Chat() {
 
                 {/* Right Actions */}
                 <div className="flex items-center gap-3">
-                    <div className="hidden items-center gap-2 rounded-full border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-1.5 sm:flex">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span className="text-[11px] text-emerald-400">
-                            AI Ready
-                        </span>
-                    </div>
+
+
+
+                    <button
+                        onClick={() => {
+                            loadConversations();
+                            setHistoryOpen(true);
+                        }}
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 transition hover:bg-white/10"
+                    >
+                        <History size={16} />
+                        <span className="hidden sm:inline">History</span>
+                    </button>
 
                     <button
                         onClick={startNewChat}
@@ -180,13 +257,138 @@ function Chat() {
                 </div>
             </header>
 
+            {historyOpen && (
+                <div
+                    className="fixed inset-0 z-[60] flex justify-end bg-black/60 backdrop-blur-sm"
+                    onClick={() => setHistoryOpen(false)}
+                >
+                    <div
+                        className="flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0B0F1A] shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Panel Header */}
+                        <div className="flex items-center justify-between border-b border-white/10 p-5">
+                            <div>
+                                <h2 className="text-lg font-semibold text-white">
+                                    Chat History
+                                </h2>
+                                <p className="mt-1 text-xs text-slate-500">
+                                    Your previous conversations
+                                </p>
+                            </div>
+
+                            <button
+                                onClick={() => setHistoryOpen(false)}
+                                className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        {/* New Chat */}
+                        <div className="border-b border-white/10 p-4">
+                            <button
+                                onClick={() => {
+                                    startNewChat();
+                                    setHistoryOpen(false);
+                                }}
+                                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-medium text-white hover:bg-indigo-500"
+                            >
+                                <Plus size={16} />
+                                New conversation
+                            </button>
+                        </div>
+
+                        {/* Conversation List */}
+                        <div className="flex-1 space-y-2 overflow-y-auto p-4">
+                            {conversations.length === 0 ? (
+                                <p className="py-10 text-center text-sm text-slate-500">
+                                    No previous conversations yet.
+                                </p>
+                            ) : (
+                                conversations.map((item) => (
+                                    <div
+                                        key={item._id}
+                                        className={`rounded-xl border p-3 transition ${conversationId === item._id
+                                            ? "border-indigo-400/30 bg-indigo-500/10"
+                                            : "border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.06]"
+                                            }`}
+                                    >
+                                        {editingId === item._id ? (
+                                            <div className="flex gap-2">
+                                                <input
+                                                    value={editingTitle}
+                                                    onChange={(e) => setEditingTitle(e.target.value)}
+                                                    autoFocus
+                                                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#080B14] px-3 py-2 text-sm text-white outline-none focus:border-indigo-400"
+                                                />
+
+                                                <button
+                                                    onClick={() => renameConversation(item._id)}
+                                                    className="rounded-lg p-2 text-emerald-400 hover:bg-emerald-500/10"
+                                                    title="Save"
+                                                >
+                                                    <Check size={16} />
+                                                </button>
+
+                                                <button
+                                                    onClick={() => setEditingId(null)}
+                                                    className="rounded-lg p-2 text-slate-400 hover:bg-white/10"
+                                                    title="Cancel"
+                                                >
+                                                    <X size={16} />
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    onClick={() => openConversation(item._id)}
+                                                    className="min-w-0 flex-1 text-left"
+                                                >
+                                                    <p className="truncate text-sm font-medium text-slate-200">
+                                                        {item.title || "New chat"}
+                                                    </p>
+
+                                                    <p className="mt-1 text-[11px] text-slate-500">
+                                                        {new Date(item.updatedAt).toLocaleDateString()}
+                                                    </p>
+                                                </button>
+
+                                                <button
+                                                    onClick={() => {
+                                                        setEditingId(item._id);
+                                                        setEditingTitle(item.title || "");
+                                                    }}
+                                                    className="rounded-lg p-2 text-slate-500 hover:bg-white/10 hover:text-white"
+                                                    title="Rename"
+                                                >
+                                                    <Pencil size={15} />
+                                                </button>
+
+                                                <button
+                                                    onClick={() => deleteConversation(item._id)}
+                                                    className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400"
+                                                    title="Delete"
+                                                >
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Chat Workspace */}
             <main className="relative z-10 flex min-h-0 flex-1 flex-col">
 
                 {/* Messages */}
-                <div className="flex-1 overflow-y-auto px-4 py-8 md:px-8 ">
+                <div className="flex-1 overflow-y-auto px-5 py-6 md:px-10 lg:px-12">
 
-                    <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
+                    <div className="mx-auto flex min-h-full w-full max-w-none flex-col">
 
                         {/* Empty State */}
                         {messages.length === 0 && (
@@ -295,7 +497,7 @@ function Chat() {
                                                         {message.sources.map((source) => (
                                                             <div
                                                                 key={`${source.documentId}-${source.chunkIndex}`}
-                                                                className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2"
+                                                                className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/3 px-3 py-2"
                                                             >
                                                                 <FileText size={14} className="text-indigo-400" />
 
@@ -351,13 +553,16 @@ function Chat() {
                 </div>
 
                 {/* Bottom Input Area */}
+
+                {/* Bottom Input Area */}
                 <div className="shrink-0 px-4 pb-5 pt-3 md:px-8 md:pb-7">
-                    <div className="mx-auto max-w-3xl">
+                    <div className="mx-auto w-full max-w-5xl">
 
                         <form
                             onSubmit={handleSend}
-                            className="group relative rounded-2xl border border-white/10 bg-[#111624] p-2 shadow-2xl shadow-black/30 transition-all focus-within:border-indigo-400/40 focus-within:shadow-indigo-950/30"
+                            className="group flex items-end gap-3 rounded-2xl border border-white/10 bg-[#111624] p-2 shadow-2xl shadow-black/30 transition-all focus-within:border-indigo-400/40"
                         >
+                            {/* Text Input */}
                             <textarea
                                 value={question}
                                 onChange={(e) => setQuestion(e.target.value)}
@@ -367,37 +572,33 @@ function Chat() {
                                         handleSend(e);
                                     }
                                 }}
-                                placeholder="Ask RecallIt anything about your knowledge..."
+                                placeholder="Ask Recall-It anything about your knowledge..."
                                 rows={1}
-                                className="max-h-36 min-h-[48px] w-full resize-none bg-transparent px-3 py-3 text-sm leading-6 text-white outline-none placeholder:text-slate-500"
+                                className="max-h-36 min-h-[48px] min-w-0 flex-1 resize-none bg-transparent px-3 py-3 text-sm leading-6 text-white outline-none placeholder:text-slate-500"
                                 disabled={loading}
                             />
 
-                            <div className="flex items-center justify-between px-2 pb-1">
-                                <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                                    <Command size={13} />
-                                    <span>Enter to send · Shift + Enter for new line</span>
-                                </div>
+                            {/* Send Button */}
+                            <button
+                                type="submit"
+                                disabled={!question.trim() || loading}
+                                className="mb-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-950/40 transition-all hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
+                            >
+                                {loading ? (
+                                    <Loader2 size={17} className="animate-spin" />
+                                ) : (
+                                    <Send size={17} />
+                                )}
+                            </button>
 
-                                <button
-                                    type="submit"
-                                    disabled={!question.trim() || loading}
-                                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-950/40 transition-all hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
-                                >
-                                    {loading ? (
-                                        <Loader2 size={17} className="animate-spin" />
-                                    ) : (
-                                        <Send size={17} />
-                                    )}
-                                </button>
-                            </div>
                         </form>
 
                         <p className="mt-3 text-center text-[11px] text-slate-600">
-                            RecallIt AI can make mistakes. Verify important information with its sources.
+                            Recall-It AI can make mistakes. Verify important information with its sources.
                         </p>
                     </div>
                 </div>
+
             </main>
         </div>
     );
