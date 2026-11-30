@@ -11,6 +11,7 @@ import { createRecallItIndexes } from "./config/createIndexes.js";
 import memoryRoutes from "./routes/memoryRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import documentRoutes from "./routes/documentRoutes.js";
+import conversationRoutes from "./routes/conversationRoutes.js";
 
 const app = express();
 
@@ -34,6 +35,7 @@ app.get("/", (req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/memories", memoryRoutes);
 app.use("/api/documents", documentRoutes);
+app.use("/api/conversations", conversationRoutes);
 
 const PORT = process.env.PORT || 5000;
 

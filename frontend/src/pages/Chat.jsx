@@ -24,10 +24,35 @@ function Chat() {
     const [messages, setMessages] = useState([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [conversationId, setConversationId] = useState(null);
 
     useEffect(() => {
-        bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-    }, [messages, loading]);
+
+        const loadLatestConversation = async () => {
+            try {
+                const response = await api.get("/conversations");
+
+                const conversations = response.data.conversations || [];
+
+                if (conversations.length === 0) return;
+
+                const latestConversation = conversations[0];
+
+                const chatResponse = await api.get(
+                    `/conversations/${latestConversation._id}`
+                );
+
+                setConversationId(latestConversation._id);
+
+                setMessages(chatResponse.data.messages || []);
+            } catch (error) {
+                console.error("Failed to restore chat:", error);
+            }
+        };
+
+        loadLatestConversation();
+
+    }, []);
 
     const handleSend = async (e) => {
         e.preventDefault();
@@ -49,7 +74,10 @@ function Chat() {
         try {
             const response = await api.post("/documents/ask", {
                 question: userQuestion,
+                conversationId,
             });
+
+            setConversationId(response.data.conversationId);
 
             const data = response.data;
 
@@ -75,9 +103,11 @@ function Chat() {
 
     const startNewChat = () => {
         if (loading) return;
+
         setMessages([]);
         setQuestion("");
         setError("");
+        setConversationId(null);
     };
 
     const suggestions = [
@@ -102,13 +132,13 @@ function Chat() {
                 <div className="flex items-center gap-3">
                     <button
                         onClick={() => navigate("/dashboard")}
-                        className="group flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-slate-400 transition-all hover:border-indigo-400/40 hover:bg-indigo-500/10 hover:text-white"
+                        className="group flex items-center gap-2 rounded-xl border border-white/10 bg-white/4 px-3 py-2 text-sm text-slate-400 transition-all hover:border-indigo-400/40 hover:bg-indigo-500/10 hover:text-white"
                     >
                         <ArrowLeft
                             size={16}
                             className="transition-transform group-hover:-translate-x-1"
                         />
-                        
+
                         <span className="sm:hidden">Back</span>
                     </button>
 

@@ -6,8 +6,9 @@ import { unlink } from "node:fs/promises";
 import { deleteDocumentVectors } from "../services/documentVectorService.js";
 
 import { generateRagAnswer } from "../services/ragService.js";
-
 import { searchDocuments } from "../services/documentSearchService.js";
+import Conversation from "../models/Conversation.js";
+import ChatMessage from "../models/ChatMessage.js";
 
 export const uploadDocument = async (req, res) => {
   try {
@@ -229,7 +230,9 @@ export const askDocumentQuestion = async (req, res) => {
   try {
     const userId = req.user.userId;
     const question = req.body.question?.trim();
+    let { conversationId } = req.body;
 
+    // Validate question
     if (!question) {
       return res.status(400).json({
         success: false,
@@ -244,13 +247,87 @@ export const askDocumentQuestion = async (req, res) => {
       });
     }
 
-    const result = await generateRagAnswer(question, userId);
+    // 1. Find existing conversation or create a new one
+    let conversation;
 
+    if (conversationId) {
+      if (!mongoose.isValidObjectId(conversationId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid conversation ID.",
+        });
+      }
+
+      conversation = await Conversation.findOne({
+        _id: conversationId,
+        userId,
+      });
+
+      if (!conversation) {
+        return res.status(404).json({
+          success: false,
+          message: "Conversation not found.",
+        });
+      }
+    } else {
+      conversation = await Conversation.create({
+        userId,
+        title: "New chat",
+      });
+
+      conversationId = conversation._id;
+    }
+
+    // 2. Get previous messages BEFORE saving the current question
+    const history = await ChatMessage.find({
+      conversationId,
+      userId,
+    })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(10)
+      .select("role content")
+      .lean();
+
+    history.reverse();
+
+    // 3. Save current user message
+    await ChatMessage.create({
+      conversationId,
+      userId,
+      role: "user",
+      content: question,
+    });
+
+    // 4. Generate RAG answer using previous conversation
+    const result = await generateRagAnswer(question, userId, history);
+
+    // 5. Save assistant response and its sources
+    await ChatMessage.create({
+      conversationId,
+      userId,
+      role: "assistant",
+      content: result.answer,
+      sources: result.sources,
+    });
+
+    // 6. Give the conversation a title based on its first question
+    if (conversation.title === "New chat") {
+      conversation.title =
+        question.length > 50 ? question.slice(0, 47) + "..." : question;
+    }
+
+    conversation.updatedAt = new Date();
+    await conversation.save();
+
+    // 7. Return response to frontend
     return res.status(200).json({
       success: true,
+      conversationId: conversation._id,
       question,
       answer: result.answer,
       sources: result.sources,
+      answerMode: result.answerMode,
+      hasSources: result.hasSources,
     });
   } catch (error) {
     console.error("RAG chatbot error:", error);
