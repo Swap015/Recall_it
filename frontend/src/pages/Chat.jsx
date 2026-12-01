@@ -150,7 +150,7 @@ function Chat() {
             await loadConversations();
 
             const data = response.data;
-
+            setConversationId(data.conversationId);
             setMessages((prev) => [
                 ...prev,
                 {
@@ -493,25 +493,42 @@ function Chat() {
                                                         Retrieved from your knowledge
                                                     </p>
 
+
                                                     <div className="flex flex-wrap gap-2">
-                                                        {message.sources.map((source) => (
+                                                        {message.sources.map((source, index) => (
                                                             <div
-                                                                key={`${source.documentId}-${source.chunkIndex}`}
+                                                                key={
+                                                                    source.sourceType === "pdf"
+                                                                        ? `pdf-${source.documentId}-${source.chunkIndex}`
+                                                                        : `memory-${source.memoryId}-${index}`
+                                                                }
                                                                 className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/3 px-3 py-2"
                                                             >
-                                                                <FileText size={14} className="text-indigo-400" />
+                                                                {source.sourceType === "pdf" ? (
+                                                                    <FileText size={14} className="text-indigo-400" />
+                                                                ) : (
+                                                                    <Brain size={14} className="text-violet-400" />
+                                                                )}
 
                                                                 <div>
                                                                     <p className="max-w-[180px] truncate text-xs font-medium text-slate-300">
-                                                                        {source.documentTitle}
+                                                                        {source.sourceType === "pdf"
+                                                                            ? source.documentTitle
+                                                                            : source.memoryTopic || "Saved memory"}
                                                                     </p>
+
                                                                     <p className="text-[10px] text-slate-500">
-                                                                        Page {source.pageNumber} · Source [{source.sourceNumber}]
+                                                                        {source.sourceType === "pdf"
+                                                                            ? `Page ${source.pageNumber}`
+                                                                            : "Saved memory"}
+                                                                        {" · "}
+                                                                        Source [{source.sourceNumber}]
                                                                     </p>
                                                                 </div>
                                                             </div>
                                                         ))}
                                                     </div>
+
                                                 </div>
                                             )}
                                         </>

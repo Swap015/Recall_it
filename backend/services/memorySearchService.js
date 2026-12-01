@@ -67,7 +67,7 @@ export const searchMemorySources = async (
   // Preserve Qdrant's similarity order.
   return points
     .map((point) => {
-      const memoryId = point.payload?.mongoMemoryId;
+      const memoryId = point.payload?.mongoMemoryId?.toString();
       const memory = memoryMap.get(memoryId);
 
       if (!memory) return null;

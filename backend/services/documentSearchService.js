@@ -1,3 +1,4 @@
+
 import qdrant from "../config/qdrant.js";
 import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
 import Document from "../models/Document.js";
@@ -10,13 +11,15 @@ export const searchDocuments = async (
   limit = 5,
   existingVector = null,
 ) => {
-  // Reuse an existing embedding when provided.
-  const queryVector = existingVector ?? (await generateEmbedding(query));
+  // 1. Reuse an existing embedding when provided.
+  const queryVector =
+    existingVector ?? (await generateEmbedding(query));
 
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");
   }
 
+  // 2. Search only PDF document chunks belonging to this user.
   const searchResults = await qdrant.query(COLLECTION_NAME, {
     query: queryVector,
     limit,
@@ -32,6 +35,12 @@ export const searchDocuments = async (
           key: "sourceType",
           match: { value: "pdf" },
         },
+        {
+          // PDF chunks do not have mongoMemoryId.
+          is_empty: {
+            key: "mongoMemoryId",
+          },
+        },
       ],
     },
   });
@@ -42,14 +51,16 @@ export const searchDocuments = async (
     return [];
   }
 
-  // Extract unique document IDs.
+  // 3. Extract unique document IDs.
   const documentIds = [
     ...new Set(
-      points.map((point) => point.payload?.documentId).filter(Boolean),
+      points
+        .map((point) => point.payload?.documentId?.toString())
+        .filter(Boolean),
     ),
   ];
 
-  // Fetch only documents owned by this user.
+  // 4. Fetch only documents owned by this user.
   const documents = await Document.find({
     _id: { $in: documentIds },
     userId,
@@ -59,12 +70,15 @@ export const searchDocuments = async (
     documents.map((doc) => [doc._id.toString(), doc]),
   );
 
+  // 5. Return results while preserving Qdrant's ranking.
   return points
     .map((result) => {
-      const payload = result.payload;
-      const document = documentMap.get(payload.documentId?.toString());
+      const payload = result.payload ?? {};
 
-      // Ignore points whose document record is missing.
+      const document = documentMap.get(
+        payload.documentId?.toString(),
+      );
+
       if (!document) return null;
 
       return {

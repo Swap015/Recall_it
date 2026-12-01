@@ -10,21 +10,92 @@ const groq = new Groq({
 const MIN_RELEVANCE_SCORE = 0.35;
 const MAX_CONTEXT_SOURCES = 8;
 
+// 1. Rewrite follow-up questions into standalone search queries.
+const rewriteSearchQuery = async (question, history = []) => {
+  // No previous conversation? No rewriting needed.
+  if (!history.length) {
+    return question;
+  }
+
+  try {
+    const recentHistory = history.slice(-8).map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
+
+    const response = await groq.chat.completions.create({
+      model: "openai/gpt-oss-20b",
+      temperature: 0,
+      messages: [
+        {
+          role: "system",
+          content: `
+You are a search query rewriting assistant.
+
+Your job is to rewrite the user's latest question into a
+standalone search query using the conversation history.
+
+RULES:
+1. Understand references such as "it", "that", "this",
+   "those", and "what about it".
+2. Use conversation history to understand the actual topic.
+3. Preserve the user's original intent.
+4. Do not answer the question.
+5. Do not add unrelated information.
+6. If the latest question is already standalone,
+   return it unchanged.
+7. If the conversation does not provide enough context,
+   return the original question rather than guessing.
+8. Return ONLY the rewritten search query.
+9. Do not include explanations, labels, or quotation marks.
+          `,
+        },
+        ...recentHistory,
+        {
+          role: "user",
+          content: question,
+        },
+      ],
+    });
+
+    const rewrittenQuery = response.choices[0].message.content
+      ?.trim()
+      .replace(/^["']|["']$/g, "");
+
+    if (!rewrittenQuery || rewrittenQuery.length > 1000) {
+      return question;
+    }
+
+    console.log("Original question:", question);
+    console.log("Rewritten search query:", rewrittenQuery);
+
+    return rewrittenQuery;
+  } catch (error) {
+    console.error("Query rewriting failed:", error.message);
+
+    // If rewriting fails, continue with the original question.
+    return question;
+  }
+};
+
 export const generateRagAnswer = async (question, userId, history = []) => {
-  // 1. Generate the query embedding only once.
-  const queryVector = await generateEmbedding(question);
+  // 2. Rewrite the question using previous conversation.
+  const searchQuery = await rewriteSearchQuery(question, history);
+
+  // 3. Generate the query embedding only once.
+  const queryVector = await generateEmbedding(searchQuery);
 
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");
   }
 
-  // 2. Search PDFs and saved memories simultaneously.
+  // 4. Search PDFs and saved memories simultaneously.
   const [documentChunks, memoryChunks] = await Promise.all([
-    searchDocuments(question, userId, 5, queryVector),
-    searchMemorySources(question, userId, 5, queryVector),
+    searchDocuments(searchQuery, userId, 5, queryVector),
+    searchMemorySources(searchQuery, userId, 5, queryVector),
   ]);
 
-  // 3. Identify the source type of every result.
+  // 5. Identify the source type of every result.
   const combinedResults = [
     ...documentChunks.map((chunk) => ({
       ...chunk,
@@ -37,7 +108,7 @@ export const generateRagAnswer = async (question, userId, history = []) => {
     })),
   ];
 
-  // 4. Sort by relevance and keep the best results.
+  // 6. Sort by relevance and keep the best results.
   const relevantChunks = combinedResults
     .filter((chunk) => chunk.score >= MIN_RELEVANCE_SCORE)
     .sort((a, b) => b.score - a.score)
@@ -45,7 +116,7 @@ export const generateRagAnswer = async (question, userId, history = []) => {
 
   const hasSources = relevantChunks.length > 0;
 
-  // 5. Prepare context and source numbering.
+  // 7. Prepare context and source numbering.
   const context = hasSources
     ? relevantChunks
         .map((chunk, index) => {
@@ -72,13 +143,13 @@ ${chunk.text}
         .join("\n\n")
     : "No relevant information was found in the user's saved sources.";
 
-  // 6. Prepare conversation history.
+  // 8. Prepare conversation history.
   const conversationHistory = history.map((message) => ({
     role: message.role,
     content: message.content,
   }));
 
-  // 7. Tell Groq how to distinguish source information.
+  // 9. System prompt for final answer generation.
   const systemPrompt = `
 You are RecallIt's personal AI knowledge assistant.
 
@@ -139,7 +210,7 @@ RETRIEVED SOURCES:
 ${context}
 `;
 
-  // 8. Generate the answer.
+  // 10. Generate the final answer.
   const response = await groq.chat.completions.create({
     model: "openai/gpt-oss-20b",
     temperature: 0.2,
@@ -156,7 +227,7 @@ ${context}
     ],
   });
 
-  // 9. Prepare references for MongoDB and the frontend.
+  // 11. Prepare references for MongoDB and frontend.
   const sources = relevantChunks.map((chunk, index) => {
     if (chunk.sourceType === "pdf") {
       return {
@@ -185,4 +256,5 @@ ${context}
     answerMode: hasSources ? "source_and_general" : "general_knowledge",
     hasSources,
   };
+  
 };
