@@ -58,6 +58,5 @@ const documentSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-const Document = mongoose.model("Document", documentSchema);
 
-export default Document;
+export default mongoose.model("Document", documentSchema);

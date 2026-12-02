@@ -29,24 +29,26 @@ const chatMessageSchema = new mongoose.Schema(
 
     sources: [
       {
-        sourceNumber: Number,
-
-        // Identify whether the reference is a PDF or saved memory.
-        sourceType: {
-          type: String,
-          enum: ["pdf", "memory"],
+        sourceNumber: {
+          type: Number,
+          required: true,
         },
 
-        // PDF reference fields
+        sourceType: {
+          type: String,
+          enum: ["pdf", "memory", "youtube"],
+          required: true,
+        },
+
+        // PDF source fields
         documentId: {
           type: mongoose.Schema.Types.ObjectId,
           ref: "Document",
         },
         documentTitle: String,
         pageNumber: Number,
-        chunkIndex: Number,
 
-        // Memory reference fields
+        // Memory source fields
         memoryId: {
           type: mongoose.Schema.Types.ObjectId,
           ref: "Memory",
@@ -54,6 +56,19 @@ const chatMessageSchema = new mongoose.Schema(
         memoryTopic: String,
         memorySourceType: String,
         memoryCreatedAt: Date,
+
+        // YouTube source fields
+        videoRecordId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "YouTubeVideo",
+        },
+        videoTitle: String,
+        videoUrl: String,
+        startTime: Number,
+        endTime: Number,
+
+        // Shared field
+        chunkIndex: Number,
       },
     ],
   },
@@ -67,6 +82,4 @@ chatMessageSchema.index({
   createdAt: 1,
 });
 
-const ChatMessage = mongoose.model("ChatMessage", chatMessageSchema);
-
-export default ChatMessage;
+export default mongoose.model("ChatMessage", chatMessageSchema);

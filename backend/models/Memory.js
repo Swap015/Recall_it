@@ -37,6 +37,4 @@ const memorySchema = new mongoose.Schema(
   },
 );
 
-const Memory = mongoose.model("Memory", memorySchema);
-
-export default Memory;
+export default mongoose.model("Memory", memorySchema);

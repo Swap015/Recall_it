@@ -27,4 +27,12 @@ export const createRecallItIndexes = async () => {
   }
 
   console.log("RecallIt payload indexes created!");
+
+
+
+  await qdrant.createPayloadIndex(COLLECTION_NAME, {
+    field_name: "mongoVideoId",
+    field_schema: "keyword",
+    wait: true,
+  });
 };

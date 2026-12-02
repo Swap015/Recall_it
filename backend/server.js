@@ -12,6 +12,7 @@ import memoryRoutes from "./routes/memoryRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import documentRoutes from "./routes/documentRoutes.js";
 import conversationRoutes from "./routes/conversationRoutes.js";
+import youtubeRoutes from "./routes/youtubeRoutes.js";
 
 const app = express();
 
@@ -36,6 +37,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/memories", memoryRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/conversations", conversationRoutes);
+app.use("/api/youtube", youtubeRoutes);
 
 const PORT = process.env.PORT || 5000;
 

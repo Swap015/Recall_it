@@ -2,6 +2,7 @@ import Groq from "groq-sdk";
 import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
 import { searchDocuments } from "./documentSearchService.js";
 import { searchMemorySources } from "./memorySearchService.js";
+import { searchYouTubeSources } from "./youtubeSearchService.js";
 
 const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
@@ -90,9 +91,10 @@ export const generateRagAnswer = async (question, userId, history = []) => {
   }
 
   // 4. Search PDFs and saved memories simultaneously.
-  const [documentChunks, memoryChunks] = await Promise.all([
+  const [documentChunks, memoryChunks, youtubeChunks] = await Promise.all([
     searchDocuments(searchQuery, userId, 5, queryVector),
     searchMemorySources(searchQuery, userId, 5, queryVector),
+    searchYouTubeSources(searchQuery, userId, 5, queryVector),
   ]);
 
   // 5. Identify the source type of every result.
@@ -105,6 +107,11 @@ export const generateRagAnswer = async (question, userId, history = []) => {
     ...memoryChunks.map((memory) => ({
       ...memory,
       sourceType: "memory",
+    })),
+
+    ...youtubeChunks.map((video) => ({
+      ...video,
+      sourceType: "youtube",
     })),
   ];
 
@@ -256,5 +263,4 @@ ${context}
     answerMode: hasSources ? "source_and_general" : "general_knowledge",
     hasSources,
   };
-  
 };
