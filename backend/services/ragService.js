@@ -1,5 +1,5 @@
 import Groq from "groq-sdk";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 import { searchDocuments } from "./documentSearchService.js";
 import { searchMemorySources } from "./memorySearchService.js";
 import { searchYouTubeSources } from "./youtubeSearchService.js";
@@ -8,7 +8,7 @@ const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
 });
 
-const MIN_RELEVANCE_SCORE = 0.35;
+const MIN_RELEVANCE_SCORE = 0.15;
 const MAX_CONTEXT_SOURCES = 8;
 
 // 1. Rewrite follow-up questions into standalone search queries.
@@ -79,23 +79,49 @@ RULES:
   }
 };
 
-export const generateRagAnswer = async (question, userId, history = []) => {
+export const generateRagAnswer = async (
+  question,
+  userId,
+  history = [],
+  { videoRecordId = null } = {},
+) => {
   // 2. Rewrite the question using previous conversation.
   const searchQuery = await rewriteSearchQuery(question, history);
 
   // 3. Generate the query embedding only once.
-  const queryVector = await generateEmbedding(searchQuery);
+  const queryVector = await generateQueryEmbedding(searchQuery);
 
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");
   }
 
   // 4. Search PDFs and saved memories simultaneously.
-  const [documentChunks, memoryChunks, youtubeChunks] = await Promise.all([
-    searchDocuments(searchQuery, userId, 5, queryVector),
-    searchMemorySources(searchQuery, userId, 5, queryVector),
-    searchYouTubeSources(searchQuery, userId, 5, queryVector),
-  ]);
+  const [documentChunks, memoryChunks, youtubeChunks] = videoRecordId
+    ? [
+        [],
+        [],
+        await searchYouTubeSources(
+          searchQuery,
+          userId,
+          5,
+          queryVector,
+          videoRecordId,
+        ),
+      ]
+    : await Promise.all([
+        searchDocuments(searchQuery, userId, 5, queryVector),
+        searchMemorySources(searchQuery, userId, 5, queryVector),
+        searchYouTubeSources(searchQuery, userId, 5, queryVector),
+      ]);
+  console.log("YouTube search results:", youtubeChunks.length);
+  console.log(
+    "YouTube results:",
+    youtubeChunks.map((chunk) => ({
+      score: chunk.score,
+      timestamp: `${chunk.startTime}–${chunk.endTime}`,
+      text: chunk.text,
+    })),
+  );
 
   // 5. Identify the source type of every result.
   const combinedResults = [
@@ -121,12 +147,23 @@ export const generateRagAnswer = async (question, userId, history = []) => {
     .sort((a, b) => b.score - a.score)
     .slice(0, MAX_CONTEXT_SOURCES);
 
+  console.log(
+    "Scores:",
+    combinedResults.map((chunk) => ({
+      sourceType: chunk.sourceType,
+      score: chunk.score,
+    })),
+  );
+
+  console.log("Relevant chunks after threshold:", relevantChunks.length);
+
   const hasSources = relevantChunks.length > 0;
 
   // 7. Prepare context and source numbering.
   const context = hasSources
     ? relevantChunks
         .map((chunk, index) => {
+          // Existing PDF condition
           if (chunk.sourceType === "pdf") {
             return `
 SOURCE [${index + 1}]
@@ -138,6 +175,21 @@ ${chunk.text}
 `;
           }
 
+          // ADD THIS YOUTUBE CONDITION HERE
+          if (chunk.sourceType === "youtube") {
+            return `
+SOURCE [${index + 1}]
+Source type: YouTube video
+Video title: ${chunk.videoTitle}
+Video URL: ${chunk.videoUrl}
+Timestamp: ${chunk.startTime} to ${chunk.endTime} seconds
+
+Content:
+${chunk.text}
+`;
+          }
+
+          // Existing memory fallback stays below
           return `
 SOURCE [${index + 1}]
 Source type: Saved memory
@@ -161,8 +213,10 @@ ${chunk.text}
 You are RecallIt's personal AI knowledge assistant.
 
 You have access to:
-1. Retrieved content from the user's PDFs and saved memories.
-2. Your own general knowledge.
+1. Retrieved content from the user's PDFs.
+2. Retrieved content from saved memories.
+3. Retrieved content from YouTube video transcripts.
+4. Your own general knowledge.
 
 STRICT SOURCE RULES:
 
@@ -247,6 +301,20 @@ ${context}
       };
     }
 
+    if (chunk.sourceType === "youtube") {
+      return {
+        sourceNumber: index + 1,
+        sourceType: "youtube",
+        videoRecordId: chunk.videoRecordId,
+        youtubeVideoId: chunk.youtubeVideoId,
+        videoTitle: chunk.videoTitle,
+        videoUrl: chunk.videoUrl,
+        startTime: chunk.startTime,
+        endTime: chunk.endTime,
+        chunkIndex: chunk.chunkIndex,
+      };
+    }
+
     return {
       sourceNumber: index + 1,
       sourceType: "memory",
@@ -256,7 +324,17 @@ ${context}
       memoryCreatedAt: chunk.createdAt,
     };
   });
-
+  console.log(
+    "FINAL RETRIEVED CHUNKS:",
+    relevantChunks.map((chunk, index) => ({
+      sourceNumber: index + 1,
+      sourceType: chunk.sourceType,
+      score: chunk.score,
+      title: chunk.videoTitle || chunk.documentTitle || chunk.topic,
+      text: chunk.text.slice(0, 200),
+    })),
+  );
+  console.log("FINAL SOURCES SENT TO CONTROLLER:", sources);
   return {
     answer: response.choices[0].message.content,
     sources,

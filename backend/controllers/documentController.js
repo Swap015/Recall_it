@@ -9,6 +9,7 @@ import { generateRagAnswer } from "../services/ragService.js";
 import { searchDocuments } from "../services/documentSearchService.js";
 import Conversation from "../models/Conversation.js";
 import ChatMessage from "../models/ChatMessage.js";
+import YouTubeVideo from "../models/YouTubeVideo.js";
 
 export const uploadDocument = async (req, res) => {
   try {
@@ -230,6 +231,7 @@ export const askDocumentQuestion = async (req, res) => {
   try {
     const userId = req.user.userId;
     const question = req.body.question?.trim();
+    const { videoRecordId } = req.body;
     let { conversationId } = req.body;
 
     // Validate question
@@ -238,6 +240,28 @@ export const askDocumentQuestion = async (req, res) => {
         success: false,
         message: "Please enter a question.",
       });
+    }
+
+    if (videoRecordId) {
+      if (!mongoose.isValidObjectId(videoRecordId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid YouTube video ID.",
+        });
+      }
+
+      const video = await YouTubeVideo.findOne({
+        _id: videoRecordId,
+        userId,
+        status: "completed",
+      }).select("_id");
+
+      if (!video) {
+        return res.status(404).json({
+          success: false,
+          message: "YouTube video not found.",
+        });
+      }
     }
 
     if (question.length > 1000) {
@@ -299,7 +323,9 @@ export const askDocumentQuestion = async (req, res) => {
     });
 
     // 4. Generate RAG answer using previous conversation
-    const result = await generateRagAnswer(question, userId, history);
+    const result = await generateRagAnswer(question, userId, history, {
+      videoRecordId: videoRecordId || null,
+    });
 
     // 5. Save assistant response and its sources
     await ChatMessage.create({

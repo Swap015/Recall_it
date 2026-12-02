@@ -6,9 +6,9 @@ import VideoChunk from "../models/VideoChunk.js";
 
 import { getYouTubeTranscript } from "./youtubeTranscriptService.js";
 import { createYouTubeChunks } from "./youtubeChunkService.js";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 export const ingestYouTubeVideo = async (videoUrl, userId) => {
   let video = null;
@@ -46,7 +46,7 @@ export const ingestYouTubeVideo = async (videoUrl, userId) => {
 
     // 5. Generate embeddings and prepare MongoDB records.
     for (const chunk of chunks) {
-      const vector = await generateEmbedding(chunk.text);
+      const vector = await generatePassageEmbedding(chunk.text);
 
       if (!Array.isArray(vector) || vector.length !== 384) {
         throw new Error("Invalid YouTube chunk embedding.");

@@ -1,7 +1,7 @@
 import qdrant from "../config/qdrant.js";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 const BATCH_SIZE = 10;
 
@@ -18,7 +18,7 @@ export const saveDocumentVectors = async (chunks, document, userId) => {
       // Generate embeddings for this batch
       const points = await Promise.all(
         batch.map(async (chunk) => {
-          const vector = await generateEmbedding(chunk.text);
+          const vector = await generatePassageEmbedding(chunk.text);
 
           // Our existing embedding model produces 384 dimensions
           if (!Array.isArray(vector) || vector.length !== 384) {

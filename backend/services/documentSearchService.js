@@ -1,9 +1,8 @@
-
 import qdrant from "../config/qdrant.js";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 import Document from "../models/Document.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 export const searchDocuments = async (
   query,
@@ -12,8 +11,7 @@ export const searchDocuments = async (
   existingVector = null,
 ) => {
   // 1. Reuse an existing embedding when provided.
-  const queryVector =
-    existingVector ?? (await generateEmbedding(query));
+  const queryVector = existingVector ?? (await generateQueryEmbedding(query));
 
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");
@@ -75,9 +73,7 @@ export const searchDocuments = async (
     .map((result) => {
       const payload = result.payload ?? {};
 
-      const document = documentMap.get(
-        payload.documentId?.toString(),
-      );
+      const document = documentMap.get(payload.documentId?.toString());
 
       if (!document) return null;
 

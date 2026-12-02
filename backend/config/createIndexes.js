@@ -1,6 +1,6 @@
 import qdrant from "./qdrant.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 export const createRecallItIndexes = async () => {
   const indexes = [
@@ -11,7 +11,7 @@ export const createRecallItIndexes = async () => {
     { field: "createdAt", type: "datetime" },
   ];
 
-  await qdrant.createPayloadIndex("recallit_knowledge", {
+  await qdrant.createPayloadIndex(COLLECTION_NAME, {
     field_name: "mongoMemoryId",
     field_schema: "keyword",
     wait: true,
@@ -27,8 +27,6 @@ export const createRecallItIndexes = async () => {
   }
 
   console.log("RecallIt payload indexes created!");
-
-
 
   await qdrant.createPayloadIndex(COLLECTION_NAME, {
     field_name: "mongoVideoId",

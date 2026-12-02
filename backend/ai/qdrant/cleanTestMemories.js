@@ -1,6 +1,6 @@
 import qdrant from "../../config/qdrant.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 const cleanTestMemories = async () => {
   try {

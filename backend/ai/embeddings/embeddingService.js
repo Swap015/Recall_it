@@ -1,27 +1,59 @@
+
 import { pipeline } from "@huggingface/transformers";
+
+const MODEL_NAME = "Xenova/multilingual-e5-small";
 
 let embeddingPipeline = null;
 
-// Load the model only once
+// Load the model once and reuse it.
 const getEmbeddingPipeline = async () => {
   if (!embeddingPipeline) {
     embeddingPipeline = await pipeline(
       "feature-extraction",
-      "Xenova/all-MiniLM-L6-v2",
+      MODEL_NAME
     );
   }
 
   return embeddingPipeline;
 };
 
-// Convert text into a vector
-export const generateEmbedding = async (text) => {
+// Use "query" for user questions.
+// Use "passage" for documents, memories and transcript chunks.
+export const generateEmbedding = async (text, inputType = "query") => {
+  if (!text || typeof text !== "string") {
+    throw new Error("Text must be a non-empty string.");
+  }
+
+  if (!["query", "passage"].includes(inputType)) {
+    throw new Error("Invalid embedding input type.");
+  }
+
   const extractor = await getEmbeddingPipeline();
 
-  const output = await extractor(text, {
+  const prefixedText = `${inputType}: ${text}`;
+
+  const output = await extractor(prefixedText, {
     pooling: "mean",
     normalize: true,
   });
 
-  return Array.from(output.data);
+  const embedding = Array.from(output.data);
+
+  if (embedding.length !== 384) {
+    throw new Error(
+      `Expected 384 dimensions, received ${embedding.length}`
+    );
+  }
+
+  return embedding;
+};
+
+// Convenience functions to prevent accidentally using
+// the wrong prefix.
+export const generateQueryEmbedding = (text) => {
+  return generateEmbedding(text, "query");
+};
+
+export const generatePassageEmbedding = (text) => {
+  return generateEmbedding(text, "passage");
 };

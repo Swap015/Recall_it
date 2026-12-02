@@ -1,18 +1,19 @@
 import qdrant from "../config/qdrant.js";
 import VideoChunk from "../models/VideoChunk.js";
 import YouTubeVideo from "../models/YouTubeVideo.js";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 export const searchYouTubeSources = async (
   query,
   userId,
   limit = 5,
   existingVector = null,
+  videoRecordId = null,
 ) => {
   // 1. Generate embedding, unless one was already provided.
-  const queryVector = existingVector ?? (await generateEmbedding(query));
+  const queryVector = existingVector ?? (await generateQueryEmbedding(query));
 
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");
@@ -35,6 +36,14 @@ export const searchYouTubeSources = async (
           key: "sourceType",
           match: { value: "youtube" },
         },
+        ...(videoRecordId
+          ? [
+              {
+                key: "mongoVideoId",
+                match: { value: videoRecordId.toString() },
+              },
+            ]
+          : []),
       ],
     },
   });

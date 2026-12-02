@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import Memory from "../models/Memory.js";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 import qdrant from "../config/qdrant.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 export const saveMemory = async (
   text,
@@ -29,7 +29,7 @@ export const saveMemory = async (
     console.log("Memory saved in MongoDB!");
 
     // 3. Generate embedding
-    const vector = await generateEmbedding(text);
+    const vector = await generatePassageEmbedding(text);
 
     // 4. Save vector in Qdrant
     await qdrant.upsert(COLLECTION_NAME, {
@@ -68,7 +68,7 @@ export const saveMemory = async (
 export const searchMemories = async (query, userId) => {
   try {
     // 1. Convert the user's question into an embedding
-    const queryVector = await generateEmbedding(query);
+    const queryVector = await generatePassageEmbedding(query);
 
     // 2. Search Qdrant for similar vectors
     const response = await qdrant.query(COLLECTION_NAME, {
@@ -171,7 +171,7 @@ export const updateMemory = async (memoryId, userId, updates) => {
     const updatedSourceType = updates.sourceType ?? memory.sourceType;
 
     // 3. Generate a new embedding
-    const vector = await generateEmbedding(updatedText);
+    const vector = await generatePassageEmbedding(updatedText);
 
     // 4. Update the existing Qdrant point
     await qdrant.upsert(COLLECTION_NAME, {
@@ -205,6 +205,3 @@ export const updateMemory = async (memoryId, userId, updates) => {
     throw error;
   }
 };
-
-
-

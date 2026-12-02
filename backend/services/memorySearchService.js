@@ -1,8 +1,8 @@
 import qdrant from "../config/qdrant.js";
 import Memory from "../models/Memory.js";
-import { generateEmbedding } from "../ai/embeddings/embeddingService.js";
+import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 export const searchMemorySources = async (
   query,
@@ -11,7 +11,8 @@ export const searchMemorySources = async (
   existingVector = null,
 ) => {
   // Reuse the embedding if RAG has already generated it.
-  const queryVector = existingVector ?? (await generateEmbedding(query));
+  const queryVector =
+  existingVector ?? (await generateQueryEmbedding(query));
 
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");

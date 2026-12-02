@@ -4,7 +4,7 @@ import qdrant from "../../config/qdrant.js";
 import { generateEmbedding } from "../embeddings/embeddingService.js";
 
 // Use the exact collection name from createCollection.js
-const COLLECTION_NAME = "recallit_knowledge";
+const COLLECTION_NAME = "recallit_knowledge_e5";
 
 // Save a new memory in Qdrant
 export const saveMemory = async (
