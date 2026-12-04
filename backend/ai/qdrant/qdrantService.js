@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import qdrant from "../../config/qdrant.js";
-import { generateEmbedding } from "../embeddings/embeddingService.js";
 
-// Use the exact collection name from createCollection.js
+import {
+  generateQueryEmbedding,
+  generatePassageEmbedding,
+} from "../embeddings/embeddingService.js";
+
 const COLLECTION_NAME = "recallit_knowledge_e5";
 
 // Save a new memory in Qdrant
@@ -12,15 +15,14 @@ export const saveMemory = async (
   userId,
   topic = "General",
   sourceType = "note",
+  mongoMemoryId,
 ) => {
   try {
-    // Step 1: Generate embedding
-    const vector = await generateEmbedding(text);
+    // Generate passage embedding
+    const vector = await generatePassageEmbedding(text);
 
-    // Step 2: Generate unique ID
     const id = randomUUID();
 
-    // Step 3: Save vector and metadata in Qdrant
     await qdrant.upsert(COLLECTION_NAME, {
       points: [
         {
@@ -28,6 +30,7 @@ export const saveMemory = async (
           vector,
           payload: {
             userId,
+            mongoMemoryId: mongoMemoryId?.toString(),
             text,
             topic,
             sourceType,
@@ -65,10 +68,9 @@ export const getMemoryById = async (id) => {
 // Search memories belonging to a particular user
 export const searchMemories = async (query, userId) => {
   try {
-    // Step 1: Convert question into embedding
-    const queryVector = await generateEmbedding(query);
+    // Generate query embedding
+    const queryVector = await generateQueryEmbedding(query);
 
-    // Step 2: Search only this user's memories
     const response = await qdrant.query(COLLECTION_NAME, {
       query: queryVector,
       limit: 3,
@@ -88,9 +90,9 @@ export const searchMemories = async (query, userId) => {
       with_vector: false,
     });
 
-    // Step 3: Return matching memories
     return response.points.map((result) => ({
       id: result.id,
+      mongoMemoryId: result.payload.mongoMemoryId,
       score: result.score,
       userId: result.payload.userId,
       text: result.payload.text,

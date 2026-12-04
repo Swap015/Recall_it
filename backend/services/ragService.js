@@ -3,6 +3,7 @@ import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 import { searchDocuments } from "./documentSearchService.js";
 import { searchMemorySources } from "./memorySearchService.js";
 import { searchYouTubeSources } from "./youtubeSearchService.js";
+import { rerankChunks } from "./rerankService.js";
 
 const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
@@ -10,6 +11,7 @@ const groq = new Groq({
 
 const MIN_RELEVANCE_SCORE = 0.15;
 const MAX_CONTEXT_SOURCES = 8;
+const RETRIEVAL_LIMIT = 10;
 
 // 1. Rewrite follow-up questions into standalone search queries.
 const rewriteSearchQuery = async (question, history = []) => {
@@ -109,9 +111,9 @@ export const generateRagAnswer = async (
         ),
       ]
     : await Promise.all([
-        searchDocuments(searchQuery, userId, 5, queryVector),
-        searchMemorySources(searchQuery, userId, 5, queryVector),
-        searchYouTubeSources(searchQuery, userId, 5, queryVector),
+        searchDocuments(searchQuery, userId, RETRIEVAL_LIMIT, queryVector),
+        searchMemorySources(searchQuery, userId, RETRIEVAL_LIMIT, queryVector),
+        searchYouTubeSources(searchQuery, userId, RETRIEVAL_LIMIT, queryVector),
       ]);
   console.log("YouTube search results:", youtubeChunks.length);
   console.log(
@@ -142,10 +144,17 @@ export const generateRagAnswer = async (
   ];
 
   // 6. Sort by relevance and keep the best results.
-  const relevantChunks = combinedResults
+  // 1. First filter out very low similarity results.
+  const candidateChunks = combinedResults
     .filter((chunk) => chunk.score >= MIN_RELEVANCE_SCORE)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, MAX_CONTEXT_SOURCES);
+    .sort((a, b) => b.score - a.score);
+
+  // 2. Let Groq evaluate actual relevance.
+  const relevantChunks = await rerankChunks(
+    searchQuery,
+    candidateChunks,
+    MAX_CONTEXT_SOURCES,
+  );
 
   console.log(
     "Scores:",
@@ -309,6 +318,7 @@ ${context}
         youtubeVideoId: chunk.youtubeVideoId,
         videoTitle: chunk.videoTitle,
         videoUrl: chunk.videoUrl,
+        timestampUrl: `${chunk.videoUrl}&t=${Math.floor(chunk.startTime)}s`,
         startTime: chunk.startTime,
         endTime: chunk.endTime,
         chunkIndex: chunk.chunkIndex,
