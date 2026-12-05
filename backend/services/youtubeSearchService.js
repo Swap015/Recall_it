@@ -2,6 +2,7 @@ import qdrant from "../config/qdrant.js";
 import VideoChunk from "../models/VideoChunk.js";
 import YouTubeVideo from "../models/YouTubeVideo.js";
 import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
+import mongoose from "mongoose";
 
 const COLLECTION_NAME = "recallit_knowledge_e5";
 
@@ -18,6 +19,16 @@ export const searchYouTubeSources = async (
   if (!Array.isArray(queryVector) || queryVector.length !== 384) {
     throw new Error("Invalid query embedding.");
   }
+
+  console.log("Runtime userId:", userId);
+  console.log("MongoDB database:", mongoose.connection.name);
+  console.log("MongoDB host:", mongoose.connection.host);
+
+  const totalChunks = await VideoChunk.countDocuments({
+    userId,
+  });
+
+  console.log("Total MongoDB video chunks:", totalChunks);
 
   // 2. Search only this user's YouTube transcript chunks.
   const searchResults = await qdrant.query(COLLECTION_NAME, {
@@ -47,7 +58,8 @@ export const searchYouTubeSources = async (
       ],
     },
   });
-
+  console.log("Raw Qdrant YouTube points:", searchResults.points?.length);
+  console.log("First Qdrant payload:", searchResults.points?.[0]?.payload);
   const points = searchResults.points ?? [];
 
   if (points.length === 0) return [];
@@ -81,6 +93,8 @@ export const searchYouTubeSources = async (
       chunkIndex: { $in: chunkIndexes },
     }).select("_id videoId text chunkIndex startTime endTime qdrantPointId"),
   ]);
+  console.log("Matching videos:", videos.length);
+  console.log("Matching chunks:", chunks.length);
 
   // 5. Create lookup maps.
   const videoMap = new Map(

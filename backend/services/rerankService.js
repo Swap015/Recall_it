@@ -38,28 +38,32 @@ export const rerankChunks = async (question, chunks, limit = 8) => {
         {
           role: "system",
           content: `
-You are a retrieval reranking assistant.
+You are a strict retrieval relevance evaluator.
 
-Your task is to select the chunks that are most useful
+Your task is to select the most useful source chunks
 for answering the user's question.
 
 RULES:
-1. Evaluate actual answer relevance, not just topic similarity.
-2. Prefer chunks that directly explain or answer the question.
-3. A chunk that only mentions a topic is less relevant than
-   one that actually explains it.
-4. Do not assume information that is not in the chunk.
-5. Consider all source types equally.
-6. Do not invent chunk IDs.
-7. Return at most the requested number of chunk IDs.
-8. Return valid JSON only, using this format:
+1. Select chunks that directly explain or answer the question.
+2. Prefer chunks containing definitions, explanations,
+   examples, or relevant details.
+3. Do not select chunks merely because they mention
+   the same keywords.
+4. Reject chunks that are only loosely related.
+5. Evaluate the actual content of each chunk.
+6. Do not use your own general knowledge to judge
+   what a chunk says.
+7. Never invent chunk IDs.
+8. Return at most the requested number of chunk IDs.
+9. If fewer chunks are relevant, return fewer IDs.
+10. Rank the selected chunks from most relevant to least relevant.
+
+Return valid JSON only in this format:
 
 {
   "rankedIds": [3, 1, 5]
 }
-
-The IDs must be ordered from most relevant to least relevant.
-          `,
+  `,
         },
         {
           role: "user",

@@ -98,6 +98,7 @@ export const ingestYouTubeVideo = async (videoUrl, userId) => {
       message: "YouTube video ingested successfully.",
     };
   } catch (error) {
+    console.error("YouTube ingestion failed:", error);
     if (video) {
       video.status = "failed";
       await video.save();
