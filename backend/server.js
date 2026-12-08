@@ -19,7 +19,7 @@ const app = express();
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: process.env.CLIENT_URL,
     credentials: true,
   }),
 );
@@ -64,7 +64,10 @@ const startServer = async () => {
       console.log(`RecallIt running on port ${PORT}`);
     });
   } catch (error) {
-    console.error("Server startup failed:", error);
+    console.error("Server startup failed:", {
+      name: error.name,
+      code: error.code,
+    });
 
     // Close MongoDB if startup fails
     await mongoose.disconnect();

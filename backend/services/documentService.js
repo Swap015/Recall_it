@@ -1,4 +1,3 @@
-
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -19,10 +18,15 @@ export const processPdfDocument = async (file, userId) => {
     let savedChunks = [];
 
     try {
-        // 1. Read the uploaded PDF
+        // 1. Validate uploaded file
+        if (!file?.path || !file?.originalname) {
+            throw new Error("Invalid uploaded PDF file.");
+        }
+
+        // 2. Read the uploaded PDF
         const fileBuffer = await readFile(file.path);
 
-        // 2. Create document metadata
+        // 3. Create document metadata
         document = await Document.create({
             userId,
             title: path.parse(file.originalname).name,
@@ -34,17 +38,17 @@ export const processPdfDocument = async (file, userId) => {
             status: "processing",
         });
 
-        // 3. Extract PDF text page by page
+        // 4. Extract PDF text page by page
         const extractedData = await extractPdfPages(fileBuffer);
 
-        // 4. Divide extracted text into chunks
+        // 5. Divide extracted text into chunks
         const chunks = chunkPdfPages(extractedData.pages);
 
         if (chunks.length === 0) {
             throw new Error("No readable text found in this PDF.");
         }
 
-        // 5. Prepare MongoDB chunk records
+        // 6. Prepare MongoDB chunk records
         const chunkRecords = chunks.map((chunk) => ({
             userId,
             documentId: document._id,
@@ -54,17 +58,17 @@ export const processPdfDocument = async (file, userId) => {
             qdrantPointId: randomUUID(),
         }));
 
-        // 6. Save chunks in MongoDB
+        // 7. Save chunks in MongoDB
         savedChunks = await DocumentChunk.insertMany(chunkRecords);
 
-        // 7. Generate embeddings and save vectors in Qdrant
+        // 8. Generate embeddings and save vectors in Qdrant
         const vectorResult = await saveDocumentVectors(
             savedChunks,
             document,
             userId
         );
 
-        // 8. Update document status after success
+        // 9. Update document status after success
         document.totalPages = extractedData.totalPages;
         document.status = "completed";
 
@@ -78,32 +82,59 @@ export const processPdfDocument = async (file, userId) => {
 
     } catch (error) {
 
-        console.error("PDF processing failed:", error);
+        console.error("PDF processing failed:", {
+            name: error.name,
+            code: error.code,
+            documentId: document?._id?.toString(),
+        });
 
-        // 9. Clean up Qdrant vectors if necessary
-        try {
-            await deleteDocumentVectors(savedChunks);
-        } catch (cleanupError) {
-            console.error("Qdrant cleanup failed:", cleanupError);
+        // 10. Clean up Qdrant vectors
+        if (savedChunks.length > 0) {
+            try {
+                await deleteDocumentVectors(savedChunks);
+
+            } catch (cleanupError) {
+                console.error("Qdrant cleanup failed:", {
+                    name: cleanupError.name,
+                    code: cleanupError.code,
+                    documentId: document?._id?.toString(),
+                });
+            }
         }
 
-        // 10. Remove MongoDB chunks
         if (document) {
+
+            // 11. Remove MongoDB chunks
             try {
                 await DocumentChunk.deleteMany({
                     documentId: document._id,
                     userId,
                 });
 
-                // Mark the document as failed
+            } catch (cleanupError) {
+                console.error("MongoDB chunk cleanup failed:", {
+                    name: cleanupError.name,
+                    code: cleanupError.code,
+                    documentId: document._id.toString(),
+                });
+            }
+
+            // 12. Mark the document as failed independently
+            try {
                 document.status = "failed";
+
                 await document.save();
 
-            } catch (cleanupError) {
-                console.error("MongoDB cleanup failed:", cleanupError);
+            } catch (statusError) {
+                console.error("Document status update failed:", {
+                    name: statusError.name,
+                    code: statusError.code,
+                    documentId: document._id.toString(),
+                });
             }
         }
 
+        // Propagate original error to the controller
         throw error;
     }
 };

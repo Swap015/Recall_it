@@ -5,6 +5,8 @@ import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 import mongoose from "mongoose";
 
 const COLLECTION_NAME = "recallit_knowledge_e5";
+const EMBEDDING_SIZE = 384;
+const MAX_SEARCH_LIMIT = 50;
 
 export const searchYouTubeSources = async (
   query,
@@ -13,24 +15,47 @@ export const searchYouTubeSources = async (
   existingVector = null,
   videoRecordId = null,
 ) => {
-  // 1. Generate embedding, unless one was already provided.
-  const queryVector = existingVector ?? (await generateQueryEmbedding(query));
+  // 1. Validate input.
+  if (!mongoose.isObjectIdOrHexString(userId)) {
+    throw new Error("Invalid user ID.");
+  }
 
-  if (!Array.isArray(queryVector) || queryVector.length !== 384) {
+  if (
+    videoRecordId !== null &&
+    !mongoose.isObjectIdOrHexString(videoRecordId)
+  ) {
+    throw new Error("Invalid video record ID.");
+  }
+
+  if (
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_SEARCH_LIMIT
+  ) {
+    throw new Error("Invalid search limit.");
+  }
+
+  if (
+    existingVector === null &&
+    (typeof query !== "string" || !query.trim())
+  ) {
+    throw new Error("Search query is required.");
+  }
+
+  // 2. Generate embedding unless one was already provided.
+  const queryVector =
+    existingVector ?? (await generateQueryEmbedding(query));
+
+  // 3. Validate embedding.
+  if (
+    !Array.isArray(queryVector) ||
+    queryVector.length !== EMBEDDING_SIZE ||
+    !queryVector.every(Number.isFinite)
+  ) {
     throw new Error("Invalid query embedding.");
   }
 
-  console.log("Runtime userId:", userId);
-  console.log("MongoDB database:", mongoose.connection.name);
-  console.log("MongoDB host:", mongoose.connection.host);
-
-  const totalChunks = await VideoChunk.countDocuments({
-    userId,
-  });
-
-  console.log("Total MongoDB video chunks:", totalChunks);
-
-  // 2. Search only this user's YouTube transcript chunks.
+  // 4. Search only this user's YouTube transcript chunks.
   const searchResults = await qdrant.query(COLLECTION_NAME, {
     query: queryVector,
     limit,
@@ -41,77 +66,143 @@ export const searchYouTubeSources = async (
       must: [
         {
           key: "userId",
-          match: { value: userId.toString() },
+          match: {
+            value: userId.toString(),
+          },
         },
         {
           key: "sourceType",
-          match: { value: "youtube" },
+          match: {
+            value: "youtube",
+          },
         },
+
+        // Restrict search to a specific video when provided.
         ...(videoRecordId
           ? [
               {
                 key: "mongoVideoId",
-                match: { value: videoRecordId.toString() },
+                match: {
+                  value: videoRecordId.toString(),
+                },
               },
             ]
           : []),
       ],
     },
   });
-  console.log("Raw Qdrant YouTube points:", searchResults.points?.length);
-  console.log("First Qdrant payload:", searchResults.points?.[0]?.payload);
+
   const points = searchResults.points ?? [];
 
-  if (points.length === 0) return [];
+  if (points.length === 0) {
+    return [];
+  }
 
-  // 3. Collect video IDs and chunk indexes.
+  // 5. Collect valid MongoDB video IDs.
   const videoIds = [
     ...new Set(
-      points.map((point) => point.payload?.mongoVideoId).filter(Boolean),
+      points
+        .map((point) =>
+          point.payload?.mongoVideoId?.toString(),
+        )
+        .filter((id) =>
+          mongoose.isObjectIdOrHexString(id),
+        ),
     ),
   ];
 
-  const chunkIndexes = [
+  // 6. Collect Qdrant point IDs.
+  const pointIds = [
     ...new Set(
       points
-        .map((point) => point.payload?.chunkIndex)
-        .filter((index) => index !== undefined),
+        .map((point) => point.id)
+        .filter(
+          (id) => typeof id === "string" && id.trim(),
+        ),
     ),
   ];
 
-  // 4. Fetch matching videos and transcript chunks.
+  if (videoIds.length === 0 || pointIds.length === 0) {
+    return [];
+  }
+
+  // 7. Fetch matching videos and transcript chunks.
   const [videos, chunks] = await Promise.all([
     YouTubeVideo.find({
       _id: { $in: videoIds },
       userId,
       status: "completed",
-    }).select("_id videoId title videoUrl"),
+    })
+      .select("_id videoId title videoUrl")
+      .lean(),
 
     VideoChunk.find({
       videoId: { $in: videoIds },
       userId,
-      chunkIndex: { $in: chunkIndexes },
-    }).select("_id videoId text chunkIndex startTime endTime qdrantPointId"),
+      qdrantPointId: { $in: pointIds },
+    })
+      .select(
+        "_id videoId text chunkIndex startTime endTime qdrantPointId",
+      )
+      .lean(),
   ]);
-  console.log("Matching videos:", videos.length);
-  console.log("Matching chunks:", chunks.length);
 
-  // 5. Create lookup maps.
+  // 8. Create lookup maps.
   const videoMap = new Map(
-    videos.map((video) => [video._id.toString(), video]),
+    videos.map((video) => [
+      video._id.toString(),
+      video,
+    ]),
   );
 
-  const chunkMap = new Map(chunks.map((chunk) => [chunk.qdrantPointId, chunk]));
+  const chunkMap = new Map(
+    chunks.map((chunk) => [
+      chunk.qdrantPointId,
+      chunk,
+    ]),
+  );
 
-  // 6. Return results with original timestamps.
+  // 9. Return results with original transcript timestamps.
   return points
     .map((point) => {
       const payload = point.payload ?? {};
 
       const chunk = chunkMap.get(point.id);
-      const video = videoMap.get(payload.mongoVideoId?.toString());
 
-      if (!chunk || !video) return null;
+      const video = videoMap.get(
+        payload.mongoVideoId?.toString(),
+      );
+
+      // Ignore missing or inconsistent records.
+      if (!chunk || !video) {
+        return null;
+      }
+
+      // Ensure the chunk belongs to the matching video.
+      if (
+        chunk.videoId.toString() !== video._id.toString()
+      ) {
+        return null;
+      }
+
+      // Validate transcript content.
+      if (
+        typeof chunk.text !== "string" ||
+        !chunk.text.trim()
+      ) {
+        return null;
+      }
+
+      // Validate score and original timestamps.
+      if (
+        !Number.isFinite(point.score) ||
+        !Number.isFinite(chunk.startTime) ||
+        !Number.isFinite(chunk.endTime) ||
+        chunk.startTime < 0 ||
+        chunk.endTime < chunk.startTime
+      ) {
+        return null;
+      }
 
       return {
         score: point.score,

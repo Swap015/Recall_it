@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { randomUUID } from "node:crypto";
 
 import qdrant from "../config/qdrant.js";
 import YouTubeVideo from "../models/YouTubeVideo.js";
@@ -9,15 +9,28 @@ import { createYouTubeChunks } from "./youtubeChunkService.js";
 import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 
 const COLLECTION_NAME = "recallit_knowledge_e5";
+const EMBEDDING_SIZE = 384;
+const BATCH_SIZE = 10;
 
 export const ingestYouTubeVideo = async (videoUrl, userId) => {
   let video = null;
 
+  const attemptedPointIds = [];
+
   try {
-    // 1. Extract transcript and video details.
+    // 1. Validate input.
+    if (typeof videoUrl !== "string" || !videoUrl.trim()) {
+      throw new Error("YouTube video URL is required.");
+    }
+
+    if (!userId) {
+      throw new Error("User ID is required.");
+    }
+
+    // 2. Extract transcript and video details.
     const transcript = await getYouTubeTranscript(videoUrl);
 
-    // 2. Check whether this user already added this video.
+    // 3. Check whether this user already added this video.
     const existingVideo = await YouTubeVideo.findOne({
       userId,
       videoId: transcript.videoId,
@@ -27,7 +40,7 @@ export const ingestYouTubeVideo = async (videoUrl, userId) => {
       throw new Error("You have already added this video.");
     }
 
-    // 3. Create video record.
+    // 4. Create video record.
     video = await YouTubeVideo.create({
       userId,
       videoId: transcript.videoId,
@@ -38,58 +51,76 @@ export const ingestYouTubeVideo = async (videoUrl, userId) => {
       status: "processing",
     });
 
-    // 4. Split transcript into chunks.
+    // 5. Split transcript into chunks.
     const chunks = createYouTubeChunks(transcript.segments);
 
-    const points = [];
-    const mongoChunks = [];
+    if (chunks.length === 0) {
+      throw new Error("No readable transcript chunks found.");
+    }
 
-    // 5. Generate embeddings and prepare MongoDB records.
-    for (const chunk of chunks) {
-      const vector = await generatePassageEmbedding(chunk.text);
+    // 6. Process transcript chunks in batches.
+    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+      const batch = chunks.slice(i, i + BATCH_SIZE);
 
-      if (!Array.isArray(vector) || vector.length !== 384) {
-        throw new Error("Invalid YouTube chunk embedding.");
-      }
+      const points = [];
+      const mongoChunks = [];
 
-      const pointId = randomUUID();
+      // 7. Generate embeddings and prepare records.
+      for (const chunk of batch) {
+        const vector = await generatePassageEmbedding(chunk.text);
 
-      mongoChunks.push({
-        videoId: video._id,
-        userId,
-        text: chunk.text,
-        chunkIndex: chunk.chunkIndex,
-        startTime: chunk.startTime,
-        endTime: chunk.endTime,
-        qdrantPointId: pointId,
-      });
+        if (
+          !Array.isArray(vector) ||
+          vector.length !== EMBEDDING_SIZE ||
+          !vector.every(Number.isFinite)
+        ) {
+          throw new Error("Invalid YouTube chunk embedding.");
+        }
 
-      points.push({
-        id: pointId,
-        vector,
-        payload: {
-          userId: userId.toString(),
-          sourceType: "youtube",
-          mongoVideoId: video._id.toString(),
+        const pointId = randomUUID();
+
+        mongoChunks.push({
+          videoId: video._id,
+          userId,
+          text: chunk.text,
           chunkIndex: chunk.chunkIndex,
           startTime: chunk.startTime,
           endTime: chunk.endTime,
-          text: chunk.text,
-        },
+          qdrantPointId: pointId,
+        });
+
+        points.push({
+          id: pointId,
+          vector,
+
+          payload: {
+            userId: userId.toString(),
+            sourceType: "youtube",
+            mongoVideoId: video._id.toString(),
+            chunkIndex: chunk.chunkIndex,
+            startTime: chunk.startTime,
+            endTime: chunk.endTime,
+            text: chunk.text,
+          },
+        });
+      }
+
+      // 8. Save transcript chunks in MongoDB.
+      await VideoChunk.insertMany(mongoChunks);
+
+      // Track attempted writes before Qdrant upsert.
+      attemptedPointIds.push(...points.map((point) => point.id));
+
+      // 9. Save embeddings in Qdrant.
+      await qdrant.upsert(COLLECTION_NAME, {
+        wait: true,
+        points,
       });
     }
 
-    // 6. Save transcript chunks in MongoDB.
-    await VideoChunk.insertMany(mongoChunks);
-
-    // 7. Save embeddings in Qdrant.
-    await qdrant.upsert(COLLECTION_NAME, {
-      wait: true,
-      points,
-    });
-
-    // 8. Mark video as completed.
+    // 10. Mark video as completed.
     video.status = "completed";
+
     await video.save();
 
     return {
@@ -98,12 +129,61 @@ export const ingestYouTubeVideo = async (videoUrl, userId) => {
       message: "YouTube video ingested successfully.",
     };
   } catch (error) {
-    console.error("YouTube ingestion failed:", error);
-    if (video) {
-      video.status = "failed";
-      await video.save();
+    // 11. Log sanitized ingestion errors.
+    console.error("YouTube ingestion failed:", {
+      name: error.name,
+      code: error.code,
+      videoId: video?._id?.toString(),
+    });
+
+    // 12. Attempt Qdrant vector rollback.
+    if (attemptedPointIds.length > 0) {
+      try {
+        for (let i = 0; i < attemptedPointIds.length; i += BATCH_SIZE) {
+          await qdrant.delete(COLLECTION_NAME, {
+            wait: true,
+            points: attemptedPointIds.slice(i, i + BATCH_SIZE),
+          });
+        }
+      } catch (cleanupError) {
+        console.error("YouTube vector rollback failed:", {
+          name: cleanupError.name,
+          code: cleanupError.code,
+          videoId: video?._id?.toString(),
+        });
+      }
     }
 
+    if (video) {
+      // 13. Attempt MongoDB chunk rollback.
+      try {
+        await VideoChunk.deleteMany({
+          videoId: video._id,
+          userId,
+        });
+      } catch (cleanupError) {
+        console.error("YouTube chunk rollback failed:", {
+          name: cleanupError.name,
+          code: cleanupError.code,
+          videoId: video._id.toString(),
+        });
+      }
+
+      // 14. Mark video as failed independently.
+      try {
+        video.status = "failed";
+
+        await video.save();
+      } catch (statusError) {
+        console.error("Failed to update YouTube video status:", {
+          name: statusError.name,
+          code: statusError.code,
+          videoId: video._id.toString(),
+        });
+      }
+    }
+
+    // Preserve the original error.
     throw error;
   }
 };

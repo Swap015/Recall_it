@@ -10,27 +10,42 @@ const groq = new Groq({
   apiKey: process.env.GROQ_API_KEY,
 });
 
+const SEARCH_MODEL = "openai/gpt-oss-20b";
+const EMBEDDING_SIZE = 384;
 const MIN_RELEVANCE_SCORE = 0.7;
+const MAX_SEARCH_LIMIT = 50;
 
-// 1. Strict relevance filtering
+const VALID_SOURCE_TYPES = ["all", "pdf", "memory", "youtube"];
+
+// ==========================================
+// 1. STRICT RELEVANCE FILTERING
+// ==========================================
+
 const filterRelevantResults = async (query, candidates) => {
   if (candidates.length === 0) {
     return [];
   }
 
+  // Assign temporary IDs to candidates.
   const sources = candidates.map((result, index) => ({
     id: index + 1,
+
     sourceType: result.sourceType,
+
     title: result.documentTitle || result.videoTitle || result.topic || "",
+
     text: result.text,
   }));
 
+  // Ask Groq to evaluate actual relevance.
   const response = await groq.chat.completions.create({
-    model: "openai/gpt-oss-20b",
+    model: SEARCH_MODEL,
     temperature: 0,
+
     response_format: {
       type: "json_object",
     },
+
     messages: [
       {
         role: "system",
@@ -77,6 +92,7 @@ If nothing is relevant:
 }
         `,
       },
+
       {
         role: "user",
         content: JSON.stringify({
@@ -87,36 +103,89 @@ If nothing is relevant:
     ],
   });
 
-  const parsed = JSON.parse(response.choices[0].message.content);
+  // Validate Groq response content.
+  const content = response.choices?.[0]?.message?.content?.trim();
 
-  if (!Array.isArray(parsed.relevantIds)) {
+  if (!content) {
+    throw new Error("Relevance evaluator returned an empty response.");
+  }
+
+  // Parse JSON response.
+  const parsed = JSON.parse(content);
+
+  if (!Array.isArray(parsed?.relevantIds)) {
     throw new Error("Invalid relevance filtering response.");
   }
 
+  // No relevant results is a valid response.
+  if (parsed.relevantIds.length === 0) {
+    return [];
+  }
+
+  // Validate IDs and remove duplicates.
   const relevantIds = new Set(
     parsed.relevantIds.filter(
       (id) => Number.isInteger(id) && id >= 1 && id <= candidates.length,
     ),
   );
 
+  // Non-empty response containing only invalid IDs.
+  if (relevantIds.size === 0) {
+    throw new Error("Relevance evaluator returned invalid source IDs.");
+  }
+
+  // Preserve the original similarity ranking.
   return candidates.filter((_, index) => relevantIds.has(index + 1));
 };
 
-// 2. Unified semantic search
+// ==========================================
+// 2. UNIFIED SEMANTIC SEARCH
+// ==========================================
+
 export const searchAllSources = async (
   query,
   userId,
   sourceType = "all",
   limit = 10,
 ) => {
-  // Generate query embedding only once
+  // ========================================
+  // VALIDATE INPUT
+  // ========================================
+
+  if (typeof query !== "string" || !query.trim()) {
+    throw new Error("Search query is required.");
+  }
+
+  if (!userId) {
+    throw new Error("User ID is required.");
+  }
+
+  if (!VALID_SOURCE_TYPES.includes(sourceType)) {
+    throw new Error("Invalid source type.");
+  }
+
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SEARCH_LIMIT) {
+    throw new Error("Invalid search limit.");
+  }
+
+  // ========================================
+  // GENERATE QUERY EMBEDDING ONLY ONCE
+  // ========================================
+
   const queryVector = await generateQueryEmbedding(query);
 
-  if (!Array.isArray(queryVector) || queryVector.length !== 384) {
+  if (
+    !Array.isArray(queryVector) ||
+    queryVector.length !== EMBEDDING_SIZE ||
+    !queryVector.every(Number.isFinite)
+  ) {
     throw new Error("Invalid query embedding.");
   }
 
-  // Search selected knowledge sources
+  // ========================================
+  // SEARCH SELECTED KNOWLEDGE SOURCES
+  // ========================================
+
   const [documents, memories, videos] = await Promise.all([
     sourceType === "all" || sourceType === "pdf"
       ? searchDocuments(query, userId, limit, queryVector)
@@ -131,7 +200,10 @@ export const searchAllSources = async (
       : Promise.resolve([]),
   ]);
 
-  // Combine results
+  // ========================================
+  // COMBINE ALL SOURCE TYPES
+  // ========================================
+
   const combinedResults = [
     ...documents.map((document) => ({
       ...document,
@@ -149,23 +221,34 @@ export const searchAllSources = async (
     })),
   ];
 
-  // First-level filtering: cosine similarity
+  // ========================================
+  // FIRST-LEVEL SIMILARITY FILTERING
+  // ========================================
+
   const candidates = combinedResults
-    .filter((result) => result.score >= MIN_RELEVANCE_SCORE)
+    .filter(
+      (result) =>
+        Number.isFinite(result.score) &&
+        result.score >= MIN_RELEVANCE_SCORE &&
+        typeof result.text === "string" &&
+        result.text.trim(),
+    )
     .sort((a, b) => b.score - a.score);
 
-  console.log("Search candidates:", candidates.length);
-
-  // Nothing passed the similarity threshold
+  // Nothing passed the similarity threshold.
   if (candidates.length === 0) {
     return [];
   }
 
-  // Second-level filtering: actual semantic relevance
+  // ========================================
+  // SECOND-LEVEL SEMANTIC RELEVANCE FILTERING
+  // ========================================
+
   const relevantResults = await filterRelevantResults(query, candidates);
 
-  console.log("Relevant search results:", relevantResults.length);
+  // ========================================
+  // RETURN RELEVANT SEARCH RESULTS
+  // ========================================
 
-  // Return only verified relevant candidates
   return relevantResults.slice(0, limit);
 };
