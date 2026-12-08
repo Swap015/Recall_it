@@ -10,12 +10,19 @@ export const createConversation = async (req, res) => {
       title: "New chat",
     });
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Conversation created successfully",
       conversation,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("Create conversation error:", {
+      name: error.name,
+      code: error.code,
+    });
+
+    return res.status(500).json({
+      message: "Failed to create conversation.",
+    });
   }
 };
 
@@ -26,9 +33,16 @@ export const getConversations = async (req, res) => {
       userId: req.user.userId,
     }).sort({ updatedAt: -1 });
 
-    res.status(200).json({ conversations });
+    return res.status(200).json({ conversations });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("Get conversations error:", {
+      name: error.name,
+      code: error.code,
+    });
+
+    return res.status(500).json({
+      message: "Failed to fetch conversations.",
+    });
   }
 };
 
@@ -59,12 +73,19 @@ export const getConversationById = async (req, res) => {
       userId: req.user.userId,
     }).sort({ createdAt: 1, _id: 1 });
 
-    res.status(200).json({
+    return res.status(200).json({
       conversation,
       messages,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("Get conversation error:", {
+      name: error.name,
+      code: error.code,
+    });
+
+    return res.status(500).json({
+      message: "Failed to fetch conversation.",
+    });
   }
 };
 
@@ -72,7 +93,7 @@ export const getConversationById = async (req, res) => {
 export const renameConversation = async (req, res) => {
   try {
     const { id } = req.params;
-    const { title } = req.body;
+    const { title } = req.body ?? {};
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -101,12 +122,19 @@ export const renameConversation = async (req, res) => {
       });
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Conversation renamed successfully",
       conversation,
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("Rename conversation error:", {
+      name: error.name,
+      code: error.code,
+    });
+
+    return res.status(500).json({
+      message: "Failed to rename conversation.",
+    });
   }
 };
 
@@ -137,10 +165,17 @@ export const deleteConversation = async (req, res) => {
       userId: req.user.userId,
     });
 
-    res.status(200).json({
+    return res.status(200).json({
       message: "Conversation deleted successfully",
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error("Delete conversation error:", {
+      name: error.name,
+      code: error.code,
+    });
+
+    return res.status(500).json({
+      message: "Failed to delete conversation.",
+    });
   }
 };

@@ -5,10 +5,17 @@ import User from "../models/User.js";
 // POST: Register a new user
 export const registerUser = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password } = req.body ?? {};
 
     // 1. Validate input
-    if (!name || !email || !password) {
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof password !== "string" ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "All fields are required.",
@@ -50,7 +57,10 @@ export const registerUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Registration error:", error);
+    console.error("Registration error:", {
+      name: error.name,
+      code: error.code,
+    });
 
     return res.status(500).json({
       success: false,
@@ -62,10 +72,15 @@ export const registerUser = async (req, res) => {
 // POST: Login an existing user
 export const loginUser = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
 
     // 1. Validate input
-    if (!email || !password) {
+    if (
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof password !== "string" ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Email and password are required.",
@@ -118,7 +133,13 @@ export const loginUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Login error:", error);
+    console.error("Login error:", {
+      name: error.name,
+      code: error.code,
+      ...(process.env.NODE_ENV !== "production" && {
+        message: error.message,
+      }),
+    });
 
     return res.status(500).json({
       success: false,
@@ -148,7 +169,10 @@ export const getCurrentUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Get current user error:", error);
+    console.error("Get current user error:", {
+      name: error.name,
+      code: error.code,
+    });
 
     return res.status(500).json({
       success: false,
@@ -171,7 +195,10 @@ export const logoutUser = async (req, res) => {
       message: "Logged out successfully!",
     });
   } catch (error) {
-    console.error("Logout error:", error);
+    console.error("Logout error:", {
+      name: error.name,
+      code: error.code,
+    });
 
     return res.status(500).json({
       success: false,

@@ -7,13 +7,30 @@ import qdrant from "../config/qdrant.js";
 
 const COLLECTION_NAME = "recallit_knowledge_e5";
 
-// 1. Add and process YouTube video
+// ==========================================
+// ERROR LOGGING
+// ==========================================
+
+const logError = (label, error) => {
+  console.error(label, {
+    name: error.name,
+    code: error.code,
+    ...(process.env.NODE_ENV !== "production" && {
+      message: error.message,
+    }),
+  });
+};
+
+// ==========================================
+// ADD AND PROCESS YOUTUBE VIDEO
+// ==========================================
+
 export const addYouTubeVideo = async (req, res) => {
   try {
-    const { videoUrl } = req.body;
+    const { videoUrl } = req.body ?? {};
     const userId = req.user.userId;
 
-    if (!videoUrl || typeof videoUrl !== "string") {
+    if (typeof videoUrl !== "string" || !videoUrl.trim()) {
       return res.status(400).json({
         success: false,
         message: "Please provide a YouTube video URL.",
@@ -29,37 +46,63 @@ export const addYouTubeVideo = async (req, res) => {
       totalChunks: result.totalChunks,
     });
   } catch (error) {
-    console.error("YouTube ingestion error:", error.message);
+    const errorMessage = error.message || "";
 
-    const statusCode =
-      error.message === "You have already added this video."
-        ? 409
-        : error.message.includes("valid YouTube URL")
-          ? 400
-          : error.message.includes("No transcript available")
-            ? 422
-            : 500;
+    // Handle duplicate video
+    if (
+      errorMessage === "You have already added this video." ||
+      error.code === 11000
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "You have already added this video.",
+      });
+    }
 
-    return res.status(statusCode).json({
+    // Handle invalid YouTube URL
+    if (errorMessage.includes("valid YouTube URL")) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid YouTube URL.",
+      });
+    }
+
+    // Handle unavailable transcript
+    if (errorMessage.includes("No transcript available")) {
+      return res.status(422).json({
+        success: false,
+        message: "No transcript available for this video.",
+      });
+    }
+
+    // Log unexpected internal errors
+    logError("YouTube ingestion error:", error);
+
+    return res.status(500).json({
       success: false,
-      message: error.message || "Failed to process YouTube video.",
+      message: "Failed to process YouTube video.",
     });
   }
 };
 
-// 2. Get all saved YouTube videos
+// ==========================================
+// GET ALL SAVED YOUTUBE VIDEOS
+// ==========================================
+
 export const getUserYouTubeVideos = async (req, res) => {
   try {
     const userId = req.user.userId;
 
-    const videos = await YouTubeVideo.find({ userId }).sort({ createdAt: -1 });
+    const videos = await YouTubeVideo.find({
+      userId,
+    }).sort({ createdAt: -1 });
 
     return res.status(200).json({
       success: true,
       videos,
     });
   } catch (error) {
-    console.error("Fetch YouTube videos error:", error);
+    logError("Fetch YouTube videos error:", error);
 
     return res.status(500).json({
       success: false,
@@ -68,7 +111,10 @@ export const getUserYouTubeVideos = async (req, res) => {
   }
 };
 
-// 3. Get video details and transcript chunks
+// ==========================================
+// GET VIDEO DETAILS AND TRANSCRIPT CHUNKS
+// ==========================================
+
 export const getYouTubeVideoById = async (req, res) => {
   try {
     const { id } = req.params;
@@ -108,7 +154,7 @@ export const getYouTubeVideoById = async (req, res) => {
       chunks,
     });
   } catch (error) {
-    console.error("Fetch YouTube video error:", error);
+    logError("Fetch YouTube video error:", error);
 
     return res.status(500).json({
       success: false,
@@ -117,7 +163,10 @@ export const getYouTubeVideoById = async (req, res) => {
   }
 };
 
-// 4. Delete video, transcript chunks and embeddings
+// ==========================================
+// DELETE VIDEO, CHUNKS AND EMBEDDINGS
+// ==========================================
+
 export const deleteYouTubeVideo = async (req, res) => {
   try {
     const { id } = req.params;
@@ -194,7 +243,7 @@ export const deleteYouTubeVideo = async (req, res) => {
       message: "YouTube video deleted successfully.",
     });
   } catch (error) {
-    console.error("Delete YouTube video error:", error);
+    logError("Delete YouTube video error:", error);
 
     return res.status(500).json({
       success: false,

@@ -1,5 +1,29 @@
 import { open, unlink } from "node:fs/promises";
 
+// Controlled error logging
+const logError = (label, error) => {
+  console.error(label, {
+    name: error.name,
+    code: error.code,
+    ...(process.env.NODE_ENV !== "production" && {
+      message: error.message,
+    }),
+  });
+};
+
+// Remove invalid or failed uploads
+const cleanupFile = async (filePath) => {
+  if (!filePath) return;
+
+  try {
+    await unlink(filePath);
+  } catch (error) {
+    if (error.code !== "ENOENT") {
+      logError("PDF cleanup error:", error);
+    }
+  }
+};
+
 const validatePdf = async (req, res, next) => {
   if (!req.file) {
     return res.status(400).json({
@@ -8,46 +32,48 @@ const validatePdf = async (req, res, next) => {
     });
   }
 
-  let fileHandle;
-
   try {
     // Open the uploaded file
-    fileHandle = await open(req.file.path, "r");
+    const fileHandle = await open(req.file.path, "r");
 
-    // Read only the first 5 bytes
-    const header = Buffer.alloc(5);
+    let isPdf = false;
 
-    const { bytesRead } = await fileHandle.read(header, 0, 5, 0);
+    try {
+      // Read only the first 5 bytes
+      const header = Buffer.alloc(5);
 
-    const isPdf = bytesRead === 5 && header.toString("ascii") === "%PDF-";
+      const { bytesRead } = await fileHandle.read(header, 0, 5, 0);
 
-    if (!isPdf) {
+      isPdf = bytesRead === 5 && header.equals(Buffer.from("%PDF-"));
+    } finally {
+      // Close file before continuing
       await fileHandle.close();
-      fileHandle = null;
+    }
 
-      // Remove the invalid uploaded file
-      await unlink(req.file.path);
+    // Remove invalid PDF
+    if (!isPdf) {
+      await cleanupFile(req.file.path);
 
       return res.status(400).json({
         success: false,
         message: "Invalid PDF file.",
       });
     }
-
-    // File passed validation
-    next();
   } catch (error) {
-    console.error("PDF validation error:", error);
+    logError("PDF validation error:", error);
+
+    // Remove failed upload
+    await cleanupFile(req.file.path);
 
     return res.status(500).json({
       success: false,
       message: "Unable to validate PDF file.",
     });
-  } finally {
-    if (fileHandle) {
-      await fileHandle.close();
-    }
   }
+
+  // Continue only after successful validation
+  // and closing the file handle
+  return next();
 };
 
 export default validatePdf;

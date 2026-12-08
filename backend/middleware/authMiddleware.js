@@ -1,22 +1,41 @@
 import jwt from "jsonwebtoken";
+import mongoose from "mongoose";
 import User from "../models/User.js";
 
 const authMiddleware = async (req, res, next) => {
   try {
-    // 1. Get authorization header
+    // 1. Get access token from cookies
     const token = req.cookies?.accessToken;
 
-    if (!token) {
+    if (!token || typeof token !== "string") {
       return res.status(401).json({
         success: false,
         message: "Access denied. Please log in.",
       });
     }
 
-    // 3. Verify JWT
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    // 2. Check JWT configuration
+    if (!process.env.JWT_SECRET) {
+      throw new Error("JWT_SECRET is not configured.");
+    }
 
-    // 4. Find user in MongoDB
+    // 3. Verify JWT
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: ["HS256"],
+    });
+
+    // 4. Validate decoded user ID
+    if (
+      typeof decoded.userId !== "string" ||
+      !mongoose.isValidObjectId(decoded.userId)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid token.",
+      });
+    }
+
+    // 5. Find user in MongoDB
     const user = await User.findById(decoded.userId).select("_id");
 
     if (!user) {
@@ -26,17 +45,38 @@ const authMiddleware = async (req, res, next) => {
       });
     }
 
-    // 5. Attach verified user ID
+    // 6. Attach verified user ID
     req.user = {
       userId: user._id.toString(),
     };
 
-    // 6. Continue
-    next();
+    // 7. Continue
+    return next();
   } catch (error) {
-    return res.status(401).json({
+    // Expected JWT authentication errors
+    if (
+      error.name === "TokenExpiredError" ||
+      error.name === "JsonWebTokenError" ||
+      error.name === "NotBeforeError"
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired token.",
+      });
+    }
+
+    // Unexpected internal errors
+    console.error("Authentication middleware error:", {
+      name: error.name,
+      code: error.code,
+      ...(process.env.NODE_ENV !== "production" && {
+        message: error.message,
+      }),
+    });
+
+    return res.status(500).json({
       success: false,
-      message: "Invalid or expired token.",
+      message: "Authentication service unavailable.",
     });
   }
 };

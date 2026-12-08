@@ -11,10 +11,35 @@ import Conversation from "../models/Conversation.js";
 import ChatMessage from "../models/ChatMessage.js";
 import YouTubeVideo from "../models/YouTubeVideo.js";
 
+// ==========================================
+// ERROR LOGGING
+// ==========================================
+
+const logError = (label, error) => {
+  console.error(label, {
+    name: error.name,
+    code: error.code,
+    ...(process.env.NODE_ENV !== "production" && {
+      message: error.message,
+    }),
+  });
+};
+
+// ==========================================
+// UPLOAD DOCUMENT
+// ==========================================
+
 export const uploadDocument = async (req, res) => {
   try {
-    // Get authenticated user's ID
     const userId = req.user.userId;
+
+    // Validate uploaded file
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please upload a PDF file.",
+      });
+    }
 
     // Process uploaded PDF
     const result = await processPdfDocument(req.file, userId);
@@ -36,14 +61,18 @@ export const uploadDocument = async (req, res) => {
       totalVectors: result.totalVectors,
     });
   } catch (error) {
-    console.error("Document upload error:", error);
+    logError("Document upload error:", error);
 
     return res.status(500).json({
       success: false,
-      message: error.message || "Failed to process PDF.",
+      message: "Failed to process PDF.",
     });
   }
 };
+
+// ==========================================
+// GET USER DOCUMENTS
+// ==========================================
 
 export const getUserDocuments = async (req, res) => {
   try {
@@ -59,7 +88,7 @@ export const getUserDocuments = async (req, res) => {
       documents,
     });
   } catch (error) {
-    console.error("Get documents error:", error);
+    logError("Get documents error:", error);
 
     return res.status(500).json({
       success: false,
@@ -68,12 +97,16 @@ export const getUserDocuments = async (req, res) => {
   }
 };
 
+// ==========================================
+// GET DOCUMENT BY ID
+// ==========================================
+
 export const getDocumentById = async (req, res) => {
   try {
     const userId = req.user.userId;
     const { documentId } = req.params;
 
-    // Check whether the ID is valid
+    // Validate document ID
     if (!mongoose.isValidObjectId(documentId)) {
       return res.status(400).json({
         success: false,
@@ -109,7 +142,7 @@ export const getDocumentById = async (req, res) => {
       chunks,
     });
   } catch (error) {
-    console.error("Get document error:", error);
+    logError("Get document error:", error);
 
     return res.status(500).json({
       success: false,
@@ -117,6 +150,10 @@ export const getDocumentById = async (req, res) => {
     });
   }
 };
+
+// ==========================================
+// DELETE DOCUMENT
+// ==========================================
 
 export const deleteDocument = async (req, res) => {
   try {
@@ -168,7 +205,7 @@ export const deleteDocument = async (req, res) => {
         await unlink(document.filePath);
       } catch (error) {
         if (error.code !== "ENOENT") {
-          console.error("PDF file deletion failed:", error);
+          logError("PDF file deletion failed:", error);
         }
       }
     }
@@ -178,7 +215,7 @@ export const deleteDocument = async (req, res) => {
       message: "Document deleted successfully.",
     });
   } catch (error) {
-    console.error("Delete document error:", error);
+    logError("Delete document error:", error);
 
     return res.status(500).json({
       success: false,
@@ -187,17 +224,23 @@ export const deleteDocument = async (req, res) => {
   }
 };
 
+// ==========================================
+// SEARCH USER DOCUMENTS
+// ==========================================
+
 export const searchUserDocuments = async (req, res) => {
   try {
     const userId = req.user.userId;
-    const query = req.query.q?.trim();
 
-    if (!query) {
+    // Validate query type
+    if (typeof req.query.q !== "string" || !req.query.q.trim()) {
       return res.status(400).json({
         success: false,
         message: "Please provide a search query.",
       });
     }
+
+    const query = req.query.q.trim();
 
     if (query.length > 1000) {
       return res.status(400).json({
@@ -206,8 +249,22 @@ export const searchUserDocuments = async (req, res) => {
       });
     }
 
-    const requestedLimit = Number(req.query.limit) || 5;
-    const limit = Math.min(Math.max(requestedLimit, 1), 20);
+    // Validate search limit
+    const requestedLimit =
+      req.query.limit === undefined ? 5 : Number(req.query.limit);
+
+    if (
+      (req.query.limit !== undefined && typeof req.query.limit !== "string") ||
+      !Number.isInteger(requestedLimit) ||
+      requestedLimit < 1
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Search limit must be a positive integer.",
+      });
+    }
+
+    const limit = Math.min(requestedLimit, 20);
 
     const results = await searchDocuments(query, userId, limit);
 
@@ -218,7 +275,7 @@ export const searchUserDocuments = async (req, res) => {
       results,
     });
   } catch (error) {
-    console.error("Document search error:", error);
+    logError("Document search error:", error);
 
     return res.status(500).json({
       success: false,
@@ -227,23 +284,41 @@ export const searchUserDocuments = async (req, res) => {
   }
 };
 
+// ==========================================
+// ASK DOCUMENT QUESTION / RAG CHAT
+// ==========================================
+
 export const askDocumentQuestion = async (req, res) => {
   try {
     const userId = req.user.userId;
-    const question = req.body.question?.trim();
-    const { videoRecordId } = req.body;
-    let { conversationId } = req.body;
+
+    const { question: rawQuestion, videoRecordId } = req.body ?? {};
+
+    let { conversationId } = req.body ?? {};
 
     // Validate question
-    if (!question) {
+    if (typeof rawQuestion !== "string" || !rawQuestion.trim()) {
       return res.status(400).json({
         success: false,
         message: "Please enter a question.",
       });
     }
 
+    const question = rawQuestion.trim();
+
+    if (question.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Question is too long.",
+      });
+    }
+
+    // Validate selected YouTube video
     if (videoRecordId) {
-      if (!mongoose.isValidObjectId(videoRecordId)) {
+      if (
+        typeof videoRecordId !== "string" ||
+        !mongoose.isValidObjectId(videoRecordId)
+      ) {
         return res.status(400).json({
           success: false,
           message: "Invalid YouTube video ID.",
@@ -264,18 +339,14 @@ export const askDocumentQuestion = async (req, res) => {
       }
     }
 
-    if (question.length > 1000) {
-      return res.status(400).json({
-        success: false,
-        message: "Question is too long.",
-      });
-    }
-
     // 1. Find existing conversation or create a new one
     let conversation;
 
     if (conversationId) {
-      if (!mongoose.isValidObjectId(conversationId)) {
+      if (
+        typeof conversationId !== "string" ||
+        !mongoose.isValidObjectId(conversationId)
+      ) {
         return res.status(400).json({
           success: false,
           message: "Invalid conversation ID.",
@@ -302,7 +373,7 @@ export const askDocumentQuestion = async (req, res) => {
       conversationId = conversation._id;
     }
 
-    // 2. Get previous messages BEFORE saving the current question
+    // 2. Get previous messages BEFORE saving current question
     const history = await ChatMessage.find({
       conversationId,
       userId,
@@ -336,7 +407,7 @@ export const askDocumentQuestion = async (req, res) => {
       sources: result.sources,
     });
 
-    // 6. Give the conversation a title based on its first question
+    // 6. Generate conversation title
     if (conversation.title === "New chat") {
       conversation.title =
         question.length > 50 ? question.slice(0, 47) + "..." : question;
@@ -356,7 +427,7 @@ export const askDocumentQuestion = async (req, res) => {
       hasSources: result.hasSources,
     });
   } catch (error) {
-    console.error("RAG chatbot error:", error);
+    logError("RAG chatbot error:", error);
 
     return res.status(500).json({
       success: false,

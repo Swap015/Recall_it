@@ -36,7 +36,12 @@ export const searchKnowledge = async (req, res) => {
     }
 
     // Validate result limit
-    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+    if (
+      (req.query.limit !== undefined && typeof req.query.limit !== "string") ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 20
+    ) {
       return res.status(400).json({
         success: false,
         message: "Limit must be between 1 and 20.",
@@ -53,7 +58,13 @@ export const searchKnowledge = async (req, res) => {
       results,
     });
   } catch (error) {
-    console.error("Unified search error:", error);
+    console.error("Unified search error:", {
+      name: error.name,
+      code: error.code,
+      ...(process.env.NODE_ENV !== "production" && {
+        message: error.message,
+      }),
+    });
 
     return res.status(500).json({
       success: false,
