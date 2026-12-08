@@ -17,80 +17,104 @@ export const saveMemory = async (
   sourceType = "note",
   mongoMemoryId,
 ) => {
-  try {
-    // Generate passage embedding
-    const vector = await generatePassageEmbedding(text);
-
-    const id = randomUUID();
-
-    await qdrant.upsert(COLLECTION_NAME, {
-      points: [
-        {
-          id,
-          vector,
-          payload: {
-            userId,
-            mongoMemoryId: mongoMemoryId?.toString(),
-            text,
-            topic,
-            sourceType,
-            createdAt: new Date().toISOString(),
-          },
-        },
-      ],
-    });
-
-    console.log("Memory saved successfully!");
-
-    return id;
-  } catch (error) {
-    console.error("Error saving memory:", error);
-    throw error;
+  if (typeof text !== "string" || !text.trim()) {
+    throw new Error("Memory text is required.");
   }
+
+  if (!userId || !mongoMemoryId) {
+    throw new Error("User ID and memory ID are required.");
+  }
+
+  // Generate passage embedding
+  const vector = await generatePassageEmbedding(text);
+
+  const id = randomUUID();
+
+  await qdrant.upsert(COLLECTION_NAME, {
+    wait: true,
+
+    points: [
+      {
+        id,
+        vector,
+        payload: {
+          userId: userId.toString(),
+          mongoMemoryId: mongoMemoryId.toString(),
+          text,
+          topic,
+          sourceType,
+          createdAt: new Date().toISOString(),
+        },
+      },
+    ],
+  });
+
+  return id;
 };
 
 // Retrieve a stored memory using its ID
-export const getMemoryById = async (id) => {
-  try {
-    const result = await qdrant.retrieve(COLLECTION_NAME, {
-      ids: [id],
-      with_payload: true,
-      with_vector: false,
-    });
-
-    return result;
-  } catch (error) {
-    console.error("Error retrieving memory:", error);
-    throw error;
+export const getMemoryById = async (id, userId) => {
+  if (!id || !userId) {
+    throw new Error("Point ID and user ID are required.");
   }
+
+  const result = await qdrant.retrieve(COLLECTION_NAME, {
+    ids: [id],
+    with_payload: true,
+    with_vector: false,
+  });
+
+  // Return only memories belonging to the current user
+  return result.filter(
+    (point) =>
+      point.payload?.userId === userId.toString() &&
+      Boolean(point.payload?.mongoMemoryId),
+  );
 };
 
 // Search memories belonging to a particular user
 export const searchMemories = async (query, userId) => {
-  try {
-    // Generate query embedding
-    const queryVector = await generateQueryEmbedding(query);
+  if (typeof query !== "string" || !query.trim()) {
+    throw new Error("Search query is required.");
+  }
 
-    const response = await qdrant.query(COLLECTION_NAME, {
-      query: queryVector,
-      limit: 3,
+  if (!userId) {
+    throw new Error("User ID is required.");
+  }
 
-      filter: {
-        must: [
-          {
-            key: "userId",
-            match: {
-              value: userId,
-            },
+  // Generate query embedding
+  const queryVector = await generateQueryEmbedding(query);
+
+  const response = await qdrant.query(COLLECTION_NAME, {
+    query: queryVector,
+    limit: 3,
+
+    filter: {
+      must: [
+        {
+          key: "userId",
+          match: {
+            value: userId.toString(),
           },
-        ],
-      },
+        },
+      ],
 
-      with_payload: true,
-      with_vector: false,
-    });
+      must_not: [
+        {
+          is_empty: {
+            key: "mongoMemoryId",
+          },
+        },
+      ],
+    },
 
-    return response.points.map((result) => ({
+    with_payload: true,
+    with_vector: false,
+  });
+
+  return (response.points ?? [])
+    .filter((result) => result.payload)
+    .map((result) => ({
       id: result.id,
       mongoMemoryId: result.payload.mongoMemoryId,
       score: result.score,
@@ -100,8 +124,4 @@ export const searchMemories = async (query, userId) => {
       sourceType: result.payload.sourceType,
       createdAt: result.payload.createdAt,
     }));
-  } catch (error) {
-    console.error("Semantic search failed:", error);
-    throw error;
-  }
 };
