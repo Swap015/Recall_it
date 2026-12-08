@@ -1,51 +1,79 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+
 import {
-    Send,
-    Bot,
-    User,
-    FileText,
-    Loader2,
-    Sparkles,
-    Brain,
     ArrowLeft,
+    ArrowUp,
+    ArrowUpRight,
+    Brain,
+    Sparkles,
+    PanelLeft,
     Plus,
-    Check,
+    Search,
     X,
+    Check,
+    Copy,
     Pencil,
     Trash2,
-    History, Video
+    FileText,
+    Video,
+    Loader2,
+    BookOpen,
+    AlertCircle,
 } from "lucide-react";
+
 import ReactMarkdown from "react-markdown";
 import api from "../services/api";
 import SourceCard from "../components/SourceCard";
 
+const iconButton =
+    "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-100 disabled:opacity-30";
 
 function Chat() {
     const navigate = useNavigate();
-
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
 
     const videoRecordId = searchParams.get("videoRecordId");
 
-    const [selectedVideo, setSelectedVideo] = useState(null);
-    const [initializing, setInitializing] = useState(true);
-
     const bottomRef = useRef(null);
+    const inputRef = useRef(null);
 
     const [question, setQuestion] = useState("");
     const [messages, setMessages] = useState([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
+    const [conversations, setConversations] = useState([]);
     const [conversationId, setConversationId] = useState(null);
 
-    const [historyOpen, setHistoryOpen] = useState(false);
-    const [conversations, setConversations] = useState([]);
+    const [selectedVideo, setSelectedVideo] = useState(null);
+
+    const [initializing, setInitializing] = useState(true);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
+
+    const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [mobileSidebar, setMobileSidebar] = useState(false);
+    const [historySearch, setHistorySearch] = useState("");
+
     const [editingId, setEditingId] = useState(null);
     const [editingTitle, setEditingTitle] = useState("");
 
+    const [copiedIndex, setCopiedIndex] = useState(null);
+    const [openingId, setOpeningId] = useState(null);
+    const [deletingId, setDeletingId] = useState(null);
+    const [renaming, setRenaming] = useState(false);
 
+    const busy =
+        loading ||
+        initializing ||
+        Boolean(openingId) ||
+        Boolean(deletingId);
+
+    const blocked =
+        busy || Boolean(videoRecordId && !selectedVideo);
+
+    const isEmpty = messages.length === 0;
+
+    // Scroll to the latest message
     useEffect(() => {
         bottomRef.current?.scrollIntoView({
             behavior: "smooth",
@@ -53,7 +81,42 @@ function Chat() {
         });
     }, [messages, loading]);
 
+    // Automatically resize the composer
+    useEffect(() => {
+        const input = inputRef.current;
 
+        if (!input) return;
+
+        input.style.height = "auto";
+        input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+    }, [question, messages.length, initializing]);
+
+    // Reset copy feedback
+    useEffect(() => {
+        if (copiedIndex === null) return;
+
+        const timeout = setTimeout(() => {
+            setCopiedIndex(null);
+        }, 1800);
+
+        return () => clearTimeout(timeout);
+    }, [copiedIndex]);
+
+    // Close mobile sidebar using Escape
+    useEffect(() => {
+        const handleEscape = (e) => {
+            if (e.key === "Escape") {
+                setMobileSidebar(false);
+            }
+        };
+
+        window.addEventListener("keydown", handleEscape);
+
+        return () =>
+            window.removeEventListener("keydown", handleEscape);
+    }, []);
+
+    // Initialize chat
     useEffect(() => {
         let cancelled = false;
 
@@ -61,9 +124,10 @@ function Chat() {
             try {
                 setInitializing(true);
                 setError("");
-                setSelectedVideo(null);
-                setConversationId(null);
                 setMessages([]);
+                setQuestion("");
+                setConversationId(null);
+                setSelectedVideo(null);
 
                 const response = await api.get("/conversations");
 
@@ -73,7 +137,7 @@ function Chat() {
 
                 setConversations(list);
 
-                // Video-specific chat starts a fresh conversation
+                // Video-specific conversation
                 if (videoRecordId) {
                     const videoResponse = await api.get("/youtube");
 
@@ -94,7 +158,7 @@ function Chat() {
                     return;
                 }
 
-                // Normal chat restores the latest conversation
+                // Restore latest conversation
                 if (list.length === 0) return;
 
                 const latest = list[0];
@@ -107,11 +171,8 @@ function Chat() {
 
                 setConversationId(latest._id);
                 setMessages(chatResponse.data.messages || []);
-
             } catch (error) {
                 if (!cancelled) {
-                    console.error("Chat initialization failed:", error);
-
                     setError(
                         error.response?.data?.message ||
                         "Failed to initialize chat."
@@ -131,55 +192,75 @@ function Chat() {
         };
     }, [videoRecordId]);
 
-
-
+    // Fetch conversation history
     const loadConversations = async () => {
         try {
             const response = await api.get("/conversations");
+
             setConversations(response.data.conversations || []);
-        } catch (error) {
-            console.error("Failed to load conversations:", error);
+        } catch {
+            setError("Unable to refresh conversation history.");
         }
     };
 
+    // Open conversation
     const openConversation = async (id) => {
-        if (loading || initializing || videoRecordId) return;
+        if (busy || videoRecordId || renaming) return;
+
         try {
+            setOpeningId(id);
+            setError("");
+
             const response = await api.get(`/conversations/${id}`);
 
             setConversationId(id);
             setMessages(response.data.messages || []);
             setQuestion("");
-            setError("");
-            setHistoryOpen(false);
-        } catch (error) {
-            console.error("Failed to open conversation:", error);
+            setCopiedIndex(null);
+            setMobileSidebar(false);
+        } catch {
             setError("Could not open this conversation.");
+        } finally {
+            setOpeningId(null);
         }
     };
 
+    // Rename conversation
     const renameConversation = async (id) => {
-        if (!editingTitle.trim()) return;
+        if (!editingTitle.trim() || renaming || busy) return;
 
         try {
+            setRenaming(true);
+
             await api.patch(`/conversations/${id}`, {
                 title: editingTitle.trim(),
             });
 
             setEditingId(null);
             setEditingTitle("");
+
             await loadConversations();
-        } catch (error) {
-            console.error("Rename failed:", error);
+        } catch {
             setError("Could not rename conversation.");
+        } finally {
+            setRenaming(false);
         }
     };
 
+    // Delete conversation
     const deleteConversation = async (id) => {
-        if (loading) return;
-        if (!window.confirm("Delete this conversation permanently?")) return;
+        if (busy || renaming) return;
+
+        const confirmed = window.confirm(
+            "Delete this conversation permanently?"
+        );
+
+        if (!confirmed) return;
 
         try {
+            setDeletingId(id);
+            setError("");
+
             await api.delete(`/conversations/${id}`);
 
             setConversations((prev) =>
@@ -190,33 +271,32 @@ function Chat() {
                 setConversationId(null);
                 setMessages([]);
                 setQuestion("");
+                setCopiedIndex(null);
             }
-        } catch (error) {
-            console.error("Delete failed:", error);
+        } catch {
             setError("Could not delete conversation.");
+        } finally {
+            setDeletingId(null);
         }
     };
 
+    // Send message
     const handleSend = async (e) => {
-        e.preventDefault();
+        e?.preventDefault();
 
         const userQuestion = question.trim();
 
-        if (
-            !userQuestion ||
-            loading ||
-            initializing ||
-            (videoRecordId && !selectedVideo)
-        ) {
-            return;
-        }
+        if (!userQuestion || blocked) return;
 
         setError("");
         setQuestion("");
 
         setMessages((prev) => [
             ...prev,
-            { role: "user", content: userQuestion },
+            {
+                role: "user",
+                content: userQuestion,
+            },
         ]);
 
         setLoading(true);
@@ -228,10 +308,10 @@ function Chat() {
                 ...(videoRecordId ? { videoRecordId } : {}),
             });
 
-            await loadConversations();
-
             const data = response.data;
+
             setConversationId(data.conversationId);
+
             setMessages((prev) => [
                 ...prev,
                 {
@@ -240,508 +320,1040 @@ function Chat() {
                     sources: data.sources || [],
                 },
             ]);
-        } catch (err) {
-            console.error("Chat error:", err.response?.data);
 
+            await loadConversations();
+        } catch (error) {
             setError(
-                err.response?.data?.message ||
+                error.response?.data?.message ||
                 "Something went wrong. Please try again."
             );
+
+            // Restore the question for retry
+            setQuestion(userQuestion);
+
+            setMessages((prev) => {
+                const last = prev[prev.length - 1];
+
+                if (
+                    last?.role === "user" &&
+                    last.content === userQuestion
+                ) {
+                    return prev.slice(0, -1);
+                }
+
+                return prev;
+            });
         } finally {
             setLoading(false);
         }
     };
 
+    // Start new conversation
     const startNewChat = () => {
-        if (loading || initializing) return;
+        if (busy || renaming) return;
 
         setMessages([]);
         setQuestion("");
         setError("");
         setConversationId(null);
+        setCopiedIndex(null);
+        setMobileSidebar(false);
+
+        inputRef.current?.focus();
+    };
+
+    // Copy response
+    const copyResponse = async (content, index) => {
+        try {
+            await navigator.clipboard.writeText(content);
+            setCopiedIndex(index);
+        } catch {
+            setError("Could not copy the response.");
+        }
     };
 
     const suggestions = videoRecordId
         ? [
-            "Summarize this video",
-            "Explain the important concepts from this video",
-            "Create revision notes from this video",
+            {
+                icon: FileText,
+                label: "Summarize this video",
+                prompt: "Summarize this video",
+            },
+            {
+                icon: Brain,
+                label: "Explain the key concepts",
+                prompt:
+                    "Explain the important concepts from this video",
+            },
+            {
+                icon: BookOpen,
+                label: "Create revision notes",
+                prompt: "Create revision notes from this video",
+            },
         ]
         : [
-            "Explain JavaScript concepts from my saved knowledge",
-            "What have I learned from my YouTube videos?",
-            "Find connections between my notes, PDFs and videos",
+            {
+                icon: Brain,
+                label: "Recall something I've learned",
+                prompt:
+                    "Explain JavaScript concepts from my saved knowledge",
+            },
+            {
+                icon: Video,
+                label: "Revisit my saved videos",
+                prompt:
+                    "What have I learned from my YouTube videos?",
+            },
+            {
+                icon: BookOpen,
+                label: "Connect my knowledge",
+                prompt:
+                    "Find connections between my notes, PDFs and videos",
+            },
         ];
 
-    return (
-        <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#080B14] text-white">
+    const filteredConversations = conversations.filter((item) =>
+        (item.title || "Untitled conversation")
+            .toLowerCase()
+            .includes(historySearch.trim().toLowerCase())
+    );
 
-            {/* Background Decoration */}
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                <div className="absolute -top-52 left-1/2 h-[450px] w-[650px] -translate-x-1/2 rounded-full bg-indigo-600/10 blur-[130px]" />
-                <div className="absolute bottom-0 right-0 h-72 w-72 rounded-full bg-violet-600/5 blur-[100px]" />
-            </div>
+    const currentTitle = conversations.find(
+        (item) => item._id === conversationId
+    )?.title;
 
-            {/* Top Navigation */}
-            <header className="relative z-10 flex h-[76px] shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#0B0F1A]/80 px-4 backdrop-blur-xl md:px-8">
+    // Shared message composer
+    const renderComposer = () => (
+        <div className="w-full">
 
-                {/* Brand */}
-                <div className="flex items-center gap-3">
+            <form
+                onSubmit={handleSend}
+                className="rounded-[20px] border border-slate-700/70 bg-[#161D2B] px-4 pb-3 pt-2 shadow-lg shadow-black/10 transition focus-within:border-indigo-400/60"
+            >
+
+                <textarea
+                    ref={inputRef}
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing
+                        ) {
+                            e.preventDefault();
+                            handleSend(e);
+                        }
+                    }}
+                    disabled={blocked}
+                    rows={2}
+                    aria-label="Ask your knowledge"
+                    placeholder={
+                        videoRecordId
+                            ? "Ask anything about this video..."
+                            : "Ask anything about your knowledge..."
+                    }
+                    className="block min-h-[50px] max-h-40 w-full resize-none bg-transparent px-1 py-3 text-[15px] leading-6 text-slate-100 outline-none placeholder:text-slate-500 disabled:opacity-50"
+                />
+
+                <div className="flex items-center justify-between gap-3">
+
+                    <div className="flex items-center gap-2 px-1 text-xs text-slate-400">
+
+                        {videoRecordId ? (
+                            <Video size={15} className="text-red-400" />
+                        ) : (
+                            <Brain size={16} className="text-indigo-400" />
+                        )}
+
+                        {videoRecordId
+                            ? "Selected video"
+                            : "Personal knowledge"}
+
+                    </div>
+
                     <button
-                        onClick={() => navigate("/dashboard")}
-                        className="group flex items-center gap-2 rounded-xl border border-white/10 bg-white/4 px-3 py-2 text-sm text-slate-400 transition-all hover:border-indigo-400/40 hover:bg-indigo-500/10 hover:text-white"
+                        type="submit"
+                        disabled={blocked || !question.trim()}
+                        aria-label="Send message"
+                        className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500 text-white transition hover:bg-indigo-400 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-500"
                     >
-                        <ArrowLeft
-                            size={16}
-                            className="transition-transform group-hover:-translate-x-1"
-                        />
-
-                        <span className="sm:hidden">Back</span>
+                        {loading ? (
+                            <Loader2
+                                size={19}
+                                className="animate-spin"
+                            />
+                        ) : (
+                            <ArrowUp size={21} strokeWidth={2.5} />
+                        )}
                     </button>
 
-                    <div className="hidden h-7 w-px bg-white/10 sm:block" />
-
-                    <div className="flex items-center gap-2.5">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-400/20 bg-indigo-500/15">
-                            <Brain size={19} className="text-indigo-400" />
-                        </div>
-
-                        <div>
-                            <p className="text-sm font-semibold tracking-wide text-white">
-                                Recall-It
-                            </p>
-                            <p className="text-[10px] tracking-wider text-slate-500">
-                                AI KNOWLEDGE SPACE
-                            </p>
-                        </div>
-                    </div>
                 </div>
 
-                {/* Right Actions */}
-                <div className="flex items-center gap-3">
+            </form>
 
+            <p className="mt-3 text-center text-[11px] leading-5 text-slate-600">
+                RecallIt can make mistakes. Verify important information
+                with its sources.
+            </p>
 
+        </div>
+    );
+
+    return (
+        <div className="fixed inset-0 z-50 flex overflow-hidden bg-[#0D121C] text-slate-100">
+
+            {/* Mobile sidebar backdrop */}
+            {mobileSidebar && (
+                <button
+                    aria-label="Close sidebar"
+                    onClick={() => setMobileSidebar(false)}
+                    className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm md:hidden"
+                />
+            )}
+
+            {/* =====================================
+                SIDEBAR
+            ====================================== */}
+
+            <aside
+                className={`
+                    ${mobileSidebar ? "flex" : "hidden"}
+                    ${sidebarOpen ? "md:flex" : "md:hidden"}
+                    fixed inset-y-0 left-0 z-40
+                    w-[252px] shrink-0 flex-col
+                    border-r border-white/[0.05]
+                    bg-[#090E17]
+                    md:relative
+                `}
+            >
+
+                {/* Brand */}
+                <div className="flex h-[72px] shrink-0 items-center justify-between px-5">
 
                     <button
-                        disabled={loading || initializing || Boolean(videoRecordId)}
-                        onClick={() => {
-                            loadConversations();
-                            setHistoryOpen(true);
-                        }}
-                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                        onClick={() => navigate("/dashboard")}
+                        className="flex items-center gap-2.5"
                     >
-                        <History size={16} />
-                        <span className="hidden sm:inline">History</span>
+
+                        <Brain
+                            size={25}
+                            strokeWidth={1.7}
+                            className="text-indigo-400"
+                        />
+
+                        <span className="text-xl font-semibold tracking-tight">
+                            recallit<span className="text-indigo-400">.</span>
+                        </span>
+
                     </button>
+
+                    <button
+                        onClick={() => {
+                            setSidebarOpen(false);
+                            setMobileSidebar(false);
+                        }}
+                        aria-label="Collapse sidebar"
+                        className={iconButton}
+                    >
+                        <PanelLeft size={18} />
+                    </button>
+
+                </div>
+
+                {/* New conversation */}
+                <div className="px-4 pt-2">
 
                     <button
                         onClick={startNewChat}
-                        disabled={loading || initializing}
-                        className="flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-40 sm:px-4"
+                        disabled={busy || renaming}
+                        className="flex w-full items-center justify-between rounded-lg bg-indigo-500/10 px-3.5 py-3 text-sm font-medium text-indigo-300 transition hover:bg-indigo-500/15 disabled:opacity-40"
                     >
-                        <Plus size={16} />
-                        <span className="hidden sm:inline">New chat</span>
-                    </button>
-                </div>
-            </header>
 
-            {historyOpen && (
-                <div
-                    className="fixed inset-0 z-[60] flex justify-end bg-black/60 backdrop-blur-sm"
-                    onClick={() => setHistoryOpen(false)}
-                >
-                    <div
-                        className="flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0B0F1A] shadow-2xl"
-                        onClick={(e) => e.stopPropagation()}
+                        <span className="flex items-center gap-2.5">
+                            <Plus size={18} />
+                            New chat
+                        </span>
+
+                        <ArrowUpRight size={14} />
+
+                    </button>
+
+                    {/* History search */}
+                    <div className="mt-5 flex items-center gap-2.5 px-2">
+
+                        <Search
+                            size={16}
+                            className="shrink-0 text-slate-500"
+                        />
+
+                        <input
+                            value={historySearch}
+                            onChange={(e) =>
+                                setHistorySearch(e.target.value)
+                            }
+                            placeholder="Search conversations"
+                            aria-label="Search conversations"
+                            className="min-w-0 flex-1 bg-transparent py-2 text-xs text-slate-300 outline-none placeholder:text-slate-600"
+                        />
+
+                        {historySearch && (
+                            <button
+                                onClick={() => setHistorySearch("")}
+                                aria-label="Clear search"
+                                className="text-slate-500 hover:text-white"
+                            >
+                                <X size={14} />
+                            </button>
+                        )}
+
+                    </div>
+
+                </div>
+
+                {/* Conversation history */}
+                <div className="mt-7 min-h-0 flex-1 overflow-y-auto px-3">
+
+                    <div className="mb-3 flex items-center justify-between px-3">
+
+                        <p className="text-[11px] font-medium text-slate-500">
+                            Conversations
+                        </p>
+
+                        <span className="text-[10px] text-slate-600">
+                            {conversations.length}
+                        </span>
+
+                    </div>
+
+                    {videoRecordId && (
+                        <p className="px-3 pb-4 text-xs leading-5 text-slate-500">
+                            Return to general chat to open previous
+                            conversations.
+                        </p>
+                    )}
+
+                    {filteredConversations.length === 0 && (
+                        <p className="px-3 py-5 text-xs leading-5 text-slate-600">
+                            {historySearch
+                                ? "No matching conversations."
+                                : "Your conversations will appear here."}
+                        </p>
+                    )}
+
+                    {filteredConversations.map((item) => (
+                        <div
+                            key={item._id}
+                            className={`group mb-1 flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 transition ${conversationId === item._id
+                                ? "bg-white/[0.07] text-slate-100"
+                                : "text-slate-400 hover:bg-white/[0.035]"
+                                }`}
+                        >
+
+                            {editingId === item._id ? (
+
+                                <form
+                                    onSubmit={(e) => {
+                                        e.preventDefault();
+                                        renameConversation(item._id);
+                                    }}
+                                    className="flex min-w-0 flex-1 items-center"
+                                >
+
+                                    <input
+                                        autoFocus
+                                        value={editingTitle}
+                                        onChange={(e) =>
+                                            setEditingTitle(e.target.value)
+                                        }
+                                        aria-label="Conversation title"
+                                        className="min-w-0 flex-1 bg-transparent px-1 py-2 text-sm text-white outline-none"
+                                    />
+
+                                    <button
+                                        type="submit"
+                                        disabled={renaming || busy}
+                                        aria-label="Save title"
+                                        className="p-2 text-emerald-400 disabled:opacity-40"
+                                    >
+                                        {renaming ? (
+                                            <Loader2
+                                                size={14}
+                                                className="animate-spin"
+                                            />
+                                        ) : (
+                                            <Check size={15} />
+                                        )}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        disabled={renaming}
+                                        onClick={() => setEditingId(null)}
+                                        aria-label="Cancel rename"
+                                        className="p-2 text-slate-500"
+                                    >
+                                        <X size={15} />
+                                    </button>
+
+                                </form>
+
+                            ) : (
+
+                                <>
+
+                                    <button
+                                        onClick={() =>
+                                            openConversation(item._id)
+                                        }
+                                        disabled={
+                                            busy ||
+                                            renaming ||
+                                            Boolean(videoRecordId)
+                                        }
+                                        title={item.title}
+                                        className="min-w-0 flex-1 truncate px-1.5 py-2.5 text-left text-[13px] disabled:opacity-40"
+                                    >
+                                        {item.title || "Untitled conversation"}
+                                    </button>
+
+                                    {openingId === item._id ? (
+
+                                        <Loader2
+                                            size={15}
+                                            className="animate-spin text-indigo-400"
+                                        />
+
+                                    ) : (
+
+                                        <div className="flex shrink-0 items-center md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+
+                                            <button
+                                                disabled={busy || renaming}
+                                                onClick={() => {
+                                                    setEditingId(item._id);
+                                                    setEditingTitle(
+                                                        item.title || ""
+                                                    );
+                                                }}
+                                                aria-label="Rename conversation"
+                                                className="p-1.5 text-slate-500 hover:text-white disabled:opacity-30"
+                                            >
+                                                <Pencil size={13} />
+                                            </button>
+
+                                            <button
+                                                disabled={busy || renaming}
+                                                onClick={() =>
+                                                    deleteConversation(item._id)
+                                                }
+                                                aria-label="Delete conversation"
+                                                className="p-1.5 text-slate-500 hover:text-red-400 disabled:opacity-30"
+                                            >
+                                                {deletingId === item._id ? (
+                                                    <Loader2
+                                                        size={13}
+                                                        className="animate-spin"
+                                                    />
+                                                ) : (
+                                                    <Trash2 size={13} />
+                                                )}
+                                            </button>
+
+                                        </div>
+
+                                    )}
+
+                                </>
+
+                            )}
+
+                        </div>
+                    ))}
+
+                </div>
+
+                {/* Sidebar footer */}
+                <div className="shrink-0 border-t border-white/[0.05] p-4">
+
+                    <button
+                        onClick={() => navigate("/dashboard")}
+                        className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-xs text-slate-400 transition hover:bg-white/[0.04] hover:text-white"
                     >
-                        {/* Panel Header */}
-                        <div className="flex items-center justify-between border-b border-white/10 p-5">
-                            <div>
-                                <h2 className="text-lg font-semibold text-white">
-                                    Chat History
-                                </h2>
-                                <p className="mt-1 text-xs text-slate-500">
-                                    Your previous conversations
-                                </p>
+                        <ArrowLeft size={17} />
+                        Back to workspace
+                    </button>
+
+                    <div className="mt-2 flex items-center gap-2 px-2 py-2">
+
+                        <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+
+                        <span className="text-[10px] text-slate-600">
+                            Your personal knowledge assistant
+                        </span>
+
+                    </div>
+
+                </div>
+
+            </aside>
+
+            {/* =====================================
+                MAIN CHAT AREA
+            ====================================== */}
+
+            <main className="flex min-w-0 flex-1 flex-col">
+
+                {/* Header */}
+                <header className="flex h-[68px] shrink-0 items-center justify-between gap-4 border-b border-white/[0.035] px-4 sm:px-7">
+
+                    <div className="flex min-w-0 items-center gap-3">
+
+                        <button
+                            onClick={() => setMobileSidebar(true)}
+                            aria-label="Open sidebar"
+                            className={`${iconButton} md:hidden`}
+                        >
+                            <PanelLeft size={20} />
+                        </button>
+
+                        {!sidebarOpen && (
+                            <button
+                                onClick={() => setSidebarOpen(true)}
+                                aria-label="Expand sidebar"
+                                className={`${iconButton} hidden md:flex`}
+                            >
+                                <PanelLeft size={20} />
+                            </button>
+                        )}
+
+                        <div className="min-w-0">
+
+                            <p className="truncate text-sm font-medium text-slate-200">
+                                {videoRecordId
+                                    ? "Video conversation"
+                                    : currentTitle || "Knowledge chat"}
+                            </p>
+
+                            <div className="mt-1 flex items-center gap-1.5">
+
+                                <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+
+                                <span className="text-[11px] text-slate-500">
+                                    {videoRecordId
+                                        ? "Video transcript context"
+                                        : "Personal knowledge base"}
+                                </span>
+
                             </div>
 
+                        </div>
+
+                    </div>
+
+                    <button
+                        onClick={startNewChat}
+                        disabled={busy || renaming}
+                        aria-label="New conversation"
+                        title="New conversation"
+                        className={iconButton}
+                    >
+                        <Plus size={21} />
+                    </button>
+
+                </header>
+
+                {/* =====================================
+                    VIDEO CONTEXT
+                ====================================== */}
+
+                {selectedVideo && (
+                    <div className="shrink-0 border-b border-white/[0.05] px-5 py-3">
+
+                        <div className="mx-auto flex max-w-[780px] items-center gap-3">
+
+                            <img
+                                src={
+                                    selectedVideo.thumbnail ||
+                                    `https://img.youtube.com/vi/${selectedVideo.videoId}/hqdefault.jpg`
+                                }
+                                alt=""
+                                className="aspect-video w-20 shrink-0 rounded-lg object-cover"
+                            />
+
+                            <div className="min-w-0 flex-1">
+
+                                <p className="mb-1 flex items-center gap-1.5 text-[10px] font-medium text-red-400">
+                                    <Video size={12} />
+                                    VIDEO CONTEXT
+                                </p>
+
+                                <p className="truncate text-sm font-medium text-slate-200">
+                                    {selectedVideo.title}
+                                </p>
+
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                    Searching this video's transcript
+                                </p>
+
+                            </div>
+
+                            {selectedVideo.videoUrl && (
+                                <a
+                                    href={selectedVideo.videoUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    aria-label="Watch original video"
+                                    className={iconButton}
+                                >
+                                    <ArrowUpRight size={18} />
+                                </a>
+                            )}
+
                             <button
-                                onClick={() => setHistoryOpen(false)}
-                                className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+                                onClick={() => navigate("/youtube")}
+                                disabled={busy}
+                                aria-label="Return to video library"
+                                className={iconButton}
                             >
                                 <X size={18} />
                             </button>
-                        </div>
-
-                        {/* New Chat */}
-                        <div className="border-b border-white/10 p-4">
-                            <button
-                                onClick={() => {
-                                    startNewChat();
-                                    setHistoryOpen(false);
-                                }}
-                                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-medium text-white hover:bg-indigo-500"
-                            >
-                                <Plus size={16} />
-                                New conversation
-                            </button>
-                        </div>
-
-                        {/* Conversation List */}
-                        <div className="flex-1 space-y-2 overflow-y-auto p-4">
-                            {conversations.length === 0 ? (
-                                <p className="py-10 text-center text-sm text-slate-500">
-                                    No previous conversations yet.
-                                </p>
-                            ) : (
-                                conversations.map((item) => (
-                                    <div
-                                        key={item._id}
-                                        className={`rounded-xl border p-3 transition ${conversationId === item._id
-                                            ? "border-indigo-400/30 bg-indigo-500/10"
-                                            : "border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.06]"
-                                            }`}
-                                    >
-                                        {editingId === item._id ? (
-                                            <div className="flex gap-2">
-                                                <input
-                                                    value={editingTitle}
-                                                    onChange={(e) => setEditingTitle(e.target.value)}
-                                                    autoFocus
-                                                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#080B14] px-3 py-2 text-sm text-white outline-none focus:border-indigo-400"
-                                                />
-
-                                                <button
-                                                    onClick={() => renameConversation(item._id)}
-                                                    className="rounded-lg p-2 text-emerald-400 hover:bg-emerald-500/10"
-                                                    title="Save"
-                                                >
-                                                    <Check size={16} />
-                                                </button>
-
-                                                <button
-                                                    onClick={() => setEditingId(null)}
-                                                    className="rounded-lg p-2 text-slate-400 hover:bg-white/10"
-                                                    title="Cancel"
-                                                >
-                                                    <X size={16} />
-                                                </button>
-                                            </div>
-                                        ) : (
-                                            <div className="flex items-center gap-2">
-                                                <button
-                                                    onClick={() => openConversation(item._id)}
-                                                    className="min-w-0 flex-1 text-left"
-                                                >
-                                                    <p className="truncate text-sm font-medium text-slate-200">
-                                                        {item.title || "New chat"}
-                                                    </p>
-
-                                                    <p className="mt-1 text-[11px] text-slate-500">
-                                                        {new Date(item.updatedAt).toLocaleDateString()}
-                                                    </p>
-                                                </button>
-
-                                                <button
-                                                    onClick={() => {
-                                                        setEditingId(item._id);
-                                                        setEditingTitle(item.title || "");
-                                                    }}
-                                                    className="rounded-lg p-2 text-slate-500 hover:bg-white/10 hover:text-white"
-                                                    title="Rename"
-                                                >
-                                                    <Pencil size={15} />
-                                                </button>
-
-                                                <button
-                                                    onClick={() => deleteConversation(item._id)}
-                                                    className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400"
-                                                    title="Delete"
-                                                >
-                                                    <Trash2 size={15} />
-                                                </button>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Chat Workspace */}
-            <main className="relative z-10 flex min-h-0 flex-1 flex-col">
-
-
-                {selectedVideo && (
-                    <div className="mx-4 mt-4 flex shrink-0 items-center gap-4 rounded-xl border border-red-500/15 bg-red-500/[0.04] p-3 md:mx-8">
-
-                        <img
-                            src={
-                                selectedVideo.thumbnail ||
-                                `https://img.youtube.com/vi/${selectedVideo.videoId}/hqdefault.jpg`
-                            }
-                            alt={selectedVideo.title}
-                            className="h-14 w-24 shrink-0 rounded-lg object-cover"
-                        />
-
-                        <div className="min-w-0 flex-1">
-
-                            <p className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-red-400">
-                                <Video size={14} />
-                                Video-specific chat
-                            </p>
-
-                            <h3 className="truncate text-sm font-medium text-white">
-                                {selectedVideo.title}
-                            </h3>
-
-                            <p className="mt-1 text-xs text-slate-500">
-                                Searching this video's transcript only
-                            </p>
 
                         </div>
-
-                        <button
-                            disabled={loading || initializing}
-                            onClick={() => navigate("/youtube")}
-                            className="rounded-lg p-2 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
-                            title="Return to YouTube Library"
-                        >
-                            <X size={18} />
-                        </button>
 
                     </div>
                 )}
 
+                {/* =====================================
+                    SCROLLABLE CHAT CONTENT
+                ====================================== */}
 
+                <div className="min-h-0 flex-1 overflow-y-auto">
 
-                {/* Messages */}
-                <div className="flex-1 overflow-y-auto px-5 py-6 md:px-10 lg:px-12">
+                    {initializing ? (
 
-                    <div className="mx-auto flex min-h-full w-full max-w-none flex-col">
+                        <div className="flex h-full items-center justify-center gap-3 text-sm text-slate-400">
 
-                        {/* Empty State */}
-                        {messages.length === 0 && (
-                            <div className="flex flex-1 flex-col items-center justify-center py-12 text-center">
-
-                                <div className="relative mb-8">
-                                    <div className="absolute inset-0 rounded-3xl bg-indigo-500/20 blur-2xl" />
-
-                                    <div className="relative flex h-20 w-20 items-center justify-center rounded-3xl border border-indigo-400/20 bg-gradient-to-br from-indigo-500/20 to-violet-500/10 shadow-2xl shadow-indigo-950/50">
-                                        <Sparkles
-                                            size={34}
-                                            className="text-indigo-300"
-                                        />
-                                    </div>
-
-                                    <div className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full border border-indigo-400/30 bg-[#111629]">
-                                        <Brain size={13} className="text-indigo-300" />
-                                    </div>
-                                </div>
-
-                                <p className="mb-3 text-xs font-semibold uppercase tracking-[0.25em] text-indigo-400">
-                                    Your knowledge, connected
-                                </p>
-
-                                <h1 className="max-w-xl text-3xl font-semibold leading-tight tracking-tight text-white md:text-4xl">
-                                    What would you like to
-                                    <span className="bg-gradient-to-r from-indigo-400 to-violet-400 bg-clip-text text-transparent">
-                                        {" "}remember?
-                                    </span>
-                                </h1>
-
-                                <p className="mt-4 max-w-md text-sm leading-7 text-slate-400">
-                                    Ask questions across your saved memories, uploaded
-                                    documents, and YouTube videos. Rediscover what you've
-                                    learned and connect your knowledge in one place.
-                                </p>
-
-                                {/* Suggestions */}
-                                <div className="mt-10 grid w-full max-w-2xl gap-3 sm:grid-cols-2">
-                                    {suggestions.map((item, index) => (
-                                        <button
-                                            key={item}
-                                            onClick={() => setQuestion(item)}
-                                            className={`group rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 text-left transition-all hover:border-indigo-400/30 hover:bg-indigo-500/[0.07] ${index === 2 ? "sm:col-span-2" : ""
-                                                }`}
-                                        >
-                                            <div className="mb-3 flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400 transition-colors group-hover:bg-indigo-500/20">
-                                                <Sparkles size={15} />
-                                            </div>
-
-                                            <p className="text-sm text-slate-300 transition-colors group-hover:text-white">
-                                                {item}
-                                            </p>
-
-                                            <ArrowLeft
-                                                size={14}
-                                                className="ml-auto mt-3 rotate-180 text-slate-600 transition-all group-hover:translate-x-1 group-hover:text-indigo-400"
-                                            />
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Conversation */}
-                        {messages.map((message, index) => (
-                            <div
-                                key={index}
-                                className={`mb-8 flex gap-3 md:gap-4 ${message.role === "user"
-                                    ? "justify-end"
-                                    : "justify-start"
-                                    }`}
-                            >
-                                {message.role === "assistant" && (
-                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-indigo-400/20 bg-indigo-500/10">
-                                        <Bot size={19} className="text-indigo-400" />
-                                    </div>
-                                )}
-
-                                <div
-                                    className={`max-w-[88%] ${message.role === "user"
-                                        ? "rounded-2xl rounded-tr-sm border border-indigo-400/20 bg-indigo-600/15 px-4 py-3"
-                                        : "min-w-0 flex-1 pt-1"
-                                        }`}
-                                >
-                                    {message.role === "user" ? (
-                                        <p className="whitespace-pre-wrap text-sm leading-7 text-indigo-50">
-                                            {message.content}
-                                        </p>
-                                    ) : (
-                                        <>
-                                            <div className="break-words text-sm leading-7 text-slate-300 [&_h1]:mb-3 [&_h1]:text-xl [&_h1]:font-semibold [&_h2]:mb-3 [&_h2]:mt-5 [&_h2]:text-lg [&_h2]:font-semibold [&_h3]:mb-2 [&_h3]:mt-4 [&_h3]:font-semibold [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:mb-1 [&_strong]:font-semibold [&_strong]:text-white [&_code]:rounded [&_code]:bg-white/10 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-indigo-300 [&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-white/10 [&_pre]:bg-[#050810] [&_pre]:p-4">
-                                                <ReactMarkdown>
-                                                    {message.content}
-                                                </ReactMarkdown>
-                                            </div>
-
-
-                                            {message.sources?.length > 0 && (
-                                                <div className="mt-6 border-t border-white/[0.08] pt-4">
-
-                                                    <p className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                                                        <FileText
-                                                            size={14}
-                                                            className="text-indigo-400"
-                                                        />
-
-                                                        Retrieved from your knowledge
-                                                    </p>
-
-                                                    <div className="flex flex-wrap gap-2">
-                                                        {message.sources.map((source, index) => (
-                                                            <SourceCard
-                                                                key={`${source.sourceType}-${source.sourceNumber}-${index}`}
-                                                                source={source}
-                                                            />
-                                                        ))}
-                                                    </div>
-
-                                                </div>
-                                            )}
-
-                                        </>
-                                    )}
-                                </div>
-
-                                {message.role === "user" && (
-                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.06]">
-                                        <User size={18} className="text-slate-300" />
-                                    </div>
-                                )}
-                            </div>
-                        ))}
-
-                        {/* Loading */}
-                        {loading && (
-                            <div className="mb-8 flex items-center gap-3">
-                                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-400/20 bg-indigo-500/10">
-                                    <Bot size={19} className="text-indigo-400" />
-                                </div>
-
-                                <div className="flex items-center gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3">
-                                    <Loader2 size={16} className="animate-spin text-indigo-400" />
-                                    <span className="text-sm text-slate-400">
-                                        Searching your knowledge...
-                                    </span>
-                                </div>
-                            </div>
-                        )}
-
-                        {error && (
-                            <p className="mb-5 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-4 py-3 text-sm text-red-400">
-                                {error}
-                            </p>
-                        )}
-
-                        <div ref={bottomRef} />
-                    </div>
-                </div>
-
-                {/* Bottom Input Area */}
-
-                {/* Bottom Input Area */}
-                <div className="shrink-0 px-4 pb-5 pt-3 md:px-8 md:pb-7">
-                    <div className="mx-auto w-full max-w-5xl">
-
-                        <form
-                            onSubmit={handleSend}
-                            className="group flex items-end gap-3 rounded-2xl border border-white/10 bg-[#111624] p-2 shadow-2xl shadow-black/30 transition-all focus-within:border-indigo-400/40"
-                        >
-                            {/* Text Input */}
-                            <textarea disabled={
-                                loading ||
-                                initializing ||
-                                Boolean(videoRecordId && !selectedVideo)
-                            }
-                                value={question}
-                                onChange={(e) => setQuestion(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter" && !e.shiftKey) {
-                                        e.preventDefault();
-                                        handleSend(e);
-                                    }
-                                }}
-                                placeholder={
-                                    videoRecordId
-                                        ? "Ask anything about this video..."
-                                        : "Ask Recall-It anything about your knowledge..."
-                                }
-                                rows={1}
-                                className="max-h-36 min-h-[48px] min-w-0 flex-1 resize-none bg-transparent px-3 py-3 text-sm leading-6 text-white outline-none placeholder:text-slate-500"
-                                disabled={loading}
+                            <Loader2
+                                size={20}
+                                className="animate-spin text-indigo-400"
                             />
 
-                            {/* Send Button */}
-                            <button
-                                type="submit"
-                                disabled={
-                                    !question.trim() ||
-                                    loading ||
-                                    initializing ||
-                                    Boolean(videoRecordId && !selectedVideo)
+                            Loading your knowledge...
+
+                        </div>
+
+                    ) : isEmpty ? (
+
+                        /* =====================================
+                            WELCOME SCREEN
+                        ====================================== */
+
+                        <div className="mx-auto flex min-h-full w-full max-w-[740px] flex-col justify-center px-5 py-12 sm:px-8">
+
+                            <div className="mb-8">
+
+                                <div className="mb-6 flex items-center gap-2">
+
+                                    <Sparkles
+                                        size={25}
+                                        strokeWidth={1.6}
+                                        className="text-indigo-400"
+                                    />
+
+                                    <span className="text-xs font-medium tracking-wide text-indigo-300">
+                                        YOUR KNOWLEDGE, CONNECTED
+                                    </span>
+
+                                </div>
+
+                                <h1 className="text-3xl font-semibold leading-tight tracking-[-0.035em] text-slate-100 sm:text-[38px]">
+
+                                    {videoRecordId
+                                        ? "Go beyond watching."
+                                        : "What would you like to explore?"}
+
+                                </h1>
+
+                                <p className="mt-3 max-w-lg text-sm leading-7 text-slate-400">
+
+                                    {videoRecordId
+                                        ? "Explore important concepts, revisit key moments and ask questions about this video."
+                                        : "Find answers across your notes, documents and videos. Everything you've learned, in one place."}
+
+                                </p>
+
+                            </div>
+
+                            {/* Welcome composer */}
+                            {renderComposer()}
+
+                            {/* Suggested questions */}
+                            <div className="mt-8">
+
+                                <p className="mb-4 text-xs text-slate-500">
+                                    A few things you can ask
+                                </p>
+
+                                <div className="flex flex-wrap gap-2">
+
+                                    {suggestions.map((item) => {
+                                        const Icon = item.icon;
+
+                                        return (
+                                            <button
+                                                key={item.label}
+                                                disabled={blocked}
+                                                onClick={() => {
+                                                    setQuestion(item.prompt);
+                                                    inputRef.current?.focus();
+                                                }}
+                                                className="group flex items-center gap-2 rounded-lg border border-slate-800 px-3 py-2.5 text-xs text-slate-400 transition hover:border-indigo-400/30 hover:bg-indigo-500/5 hover:text-indigo-200 disabled:opacity-40"
+                                            >
+
+                                                <Icon
+                                                    size={15}
+                                                    className="text-slate-500 group-hover:text-indigo-400"
+                                                />
+
+                                                {item.label}
+
+                                                <ArrowUpRight
+                                                    size={12}
+                                                    className="text-slate-600 group-hover:text-indigo-300"
+                                                />
+
+                                            </button>
+                                        );
+                                    })}
+
+                                </div>
+
+                            </div>
+
+                            {error && (
+                                <div
+                                    role="alert"
+                                    className="mt-5 flex items-start gap-2 text-sm text-red-400"
+                                >
+
+                                    <AlertCircle
+                                        size={17}
+                                        className="mt-0.5 shrink-0"
+                                    />
+
+                                    <p className="flex-1">{error}</p>
+
+                                    <button
+                                        onClick={() => setError("")}
+                                        aria-label="Dismiss error"
+                                    >
+                                        <X size={16} />
+                                    </button>
+
+                                </div>
+                            )}
+
+                        </div>
+
+                    ) : (
+
+                        /* =====================================
+                            ACTIVE CONVERSATION
+                        ====================================== */
+
+                        <div className="mx-auto w-full max-w-[800px] px-5 pb-8 pt-9 sm:px-9">
+
+                            {messages.map((message, index) => {
+
+                                const isUser = message.role === "user";
+
+                                if (isUser) {
+                                    return (
+                                        <div
+                                            key={index}
+                                            className="mb-9 flex justify-end"
+                                        >
+
+                                            <div className="max-w-[85%] rounded-[20px] rounded-br-md bg-[#202838] px-5 py-3.5">
+
+                                                <p className="whitespace-pre-wrap break-words text-[15px] leading-7 text-slate-100">
+                                                    {message.content}
+                                                </p>
+
+                                            </div>
+
+                                        </div>
+                                    );
                                 }
-                                className="mb-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-950/40 transition-all hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
-                            >
-                                {loading ? (
-                                    <Loader2 size={17} className="animate-spin" />
-                                ) : (
-                                    <Send size={17} />
-                                )}
-                            </button>
 
-                        </form>
+                                return (
+                                    <article
+                                        key={index}
+                                        className="mb-12 min-w-0"
+                                    >
 
-                        <p className="mt-3 text-center text-[11px] text-slate-600">
-                            Recall-It AI can make mistakes. Verify important information with its sources.
-                        </p>
-                    </div>
+                                        {/* Assistant identity */}
+                                        <div className="mb-5 flex items-center gap-2.5">
+
+                                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10">
+
+                                                <Brain
+                                                    size={20}
+                                                    strokeWidth={1.7}
+                                                    className="text-indigo-400"
+                                                />
+
+                                            </div>
+
+                                            <span className="text-sm font-semibold text-slate-200">
+                                                RecallIt
+                                            </span>
+
+                                        </div>
+
+                                        {/* AI response */}
+                                        <div className="
+                                            break-words
+                                            text-[15px]
+                                            leading-[1.85]
+                                            text-slate-300
+
+                                            [&_p]:mb-4
+
+                                            [&_h1]:mb-4
+                                            [&_h1]:mt-7
+                                            [&_h1]:text-2xl
+                                            [&_h1]:font-semibold
+                                            [&_h1]:text-slate-100
+
+                                            [&_h2]:mb-3
+                                            [&_h2]:mt-7
+                                            [&_h2]:text-xl
+                                            [&_h2]:font-semibold
+                                            [&_h2]:text-slate-100
+
+                                            [&_h3]:mb-3
+                                            [&_h3]:mt-5
+                                            [&_h3]:text-base
+                                            [&_h3]:font-semibold
+                                            [&_h3]:text-slate-100
+
+                                            [&_strong]:font-semibold
+                                            [&_strong]:text-slate-100
+
+                                            [&_ul]:mb-4
+                                            [&_ul]:list-disc
+                                            [&_ul]:space-y-2
+                                            [&_ul]:pl-6
+
+                                            [&_ol]:mb-4
+                                            [&_ol]:list-decimal
+                                            [&_ol]:space-y-2
+                                            [&_ol]:pl-6
+
+                                            [&_a]:text-indigo-300
+                                            [&_a]:underline
+
+                                            [&_blockquote]:my-5
+                                            [&_blockquote]:border-l-2
+                                            [&_blockquote]:border-indigo-400/50
+                                            [&_blockquote]:pl-4
+                                            [&_blockquote]:text-slate-400
+
+                                            [&_code]:rounded
+                                            [&_code]:bg-white/[0.06]
+                                            [&_code]:px-1.5
+                                            [&_code]:py-0.5
+                                            [&_code]:text-indigo-200
+
+                                            [&_pre]:my-5
+                                            [&_pre]:overflow-x-auto
+                                            [&_pre]:rounded-xl
+                                            [&_pre]:border
+                                            [&_pre]:border-slate-800
+                                            [&_pre]:bg-[#080C14]
+                                            [&_pre]:p-5
+
+                                            [&_pre_code]:bg-transparent
+                                            [&_pre_code]:p-0
+
+                                            [&_hr]:my-6
+                                            [&_hr]:border-slate-800
+                                        ">
+
+                                            <ReactMarkdown>
+                                                {message.content || ""}
+                                            </ReactMarkdown>
+
+                                        </div>
+
+                                        {/* =====================================
+                                            SOURCES
+                                        ====================================== */}
+
+                                        {message.sources?.length > 0 && (
+                                            <section className="mt-7 border-t border-white/[0.05] pt-5">
+
+                                                <div className="mb-4 flex items-center gap-2">
+
+                                                    <BookOpen
+                                                        size={15}
+                                                        className="text-indigo-400"
+                                                    />
+
+                                                    <span className="text-xs font-medium text-slate-400">
+                                                        Referenced knowledge
+                                                    </span>
+
+                                                    <span className="text-[11px] text-slate-600">
+                                                        · {message.sources.length} sources
+                                                    </span>
+
+                                                </div>
+
+                                                <div className="flex flex-wrap gap-2.5">
+
+                                                    {message.sources.map(
+                                                        (source, i) => (
+                                                            <SourceCard
+                                                                key={`${source.sourceType}-${source.sourceNumber}-${i}`}
+                                                                source={source}
+                                                            />
+                                                        )
+                                                    )}
+
+                                                </div>
+
+                                            </section>
+                                        )}
+
+                                        {/* Response actions */}
+                                        <div className="mt-5 flex items-center gap-4">
+
+                                            <button
+                                                onClick={() =>
+                                                    copyResponse(
+                                                        message.content,
+                                                        index
+                                                    )
+                                                }
+                                                className="flex items-center gap-2 text-xs text-slate-500 transition hover:text-slate-200"
+                                            >
+
+                                                {copiedIndex === index ? (
+                                                    <>
+                                                        <Check
+                                                            size={14}
+                                                            className="text-emerald-400"
+                                                        />
+                                                        Copied
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Copy size={14} />
+                                                        Copy response
+                                                    </>
+                                                )}
+
+                                            </button>
+
+                                        </div>
+
+                                    </article>
+                                );
+                            })}
+
+                            {/* Loading response */}
+                            {loading && (
+                                <div
+                                    role="status"
+                                    className="mb-8 flex items-start gap-3"
+                                >
+
+                                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10">
+
+                                        <Brain
+                                            size={20}
+                                            className="animate-pulse text-indigo-400"
+                                        />
+
+                                    </div>
+
+                                    <div className="pt-1">
+
+                                        <p className="text-sm font-medium text-slate-300">
+                                            Searching your knowledge
+                                        </p>
+
+                                        <div className="mt-3 flex items-center gap-1.5">
+
+                                            {[0, 1, 2].map((item) => (
+                                                <span
+                                                    key={item}
+                                                    style={{
+                                                        animationDelay:
+                                                            `${item * 150}ms`,
+                                                    }}
+                                                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-400"
+                                                />
+                                            ))}
+
+                                        </div>
+
+                                    </div>
+
+                                </div>
+                            )}
+
+                            {/* Error message */}
+                            {error && (
+                                <div
+                                    role="alert"
+                                    className="mb-5 flex items-start gap-3 rounded-lg bg-red-500/5 px-4 py-3 text-sm text-red-400"
+                                >
+
+                                    <AlertCircle
+                                        size={17}
+                                        className="mt-0.5 shrink-0"
+                                    />
+
+                                    <p className="flex-1">{error}</p>
+
+                                    <button
+                                        onClick={() => setError("")}
+                                        aria-label="Dismiss error"
+                                    >
+                                        <X size={16} />
+                                    </button>
+
+                                </div>
+                            )}
+
+                            <div ref={bottomRef} />
+
+                        </div>
+
+                    )}
+
                 </div>
 
+                {/* =====================================
+                    BOTTOM MESSAGE COMPOSER
+                ====================================== */}
+
+                {!initializing && !isEmpty && (
+                    <div className="shrink-0 bg-[#0D121C] px-5 pb-5 pt-3 sm:px-9">
+
+                        <div className="mx-auto w-full max-w-[740px]">
+                            {renderComposer()}
+                        </div>
+
+                    </div>
+                )}
+
             </main>
+
         </div>
     );
 }

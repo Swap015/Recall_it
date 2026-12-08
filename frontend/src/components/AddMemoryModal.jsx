@@ -74,8 +74,6 @@ function AddMemoryModal({ isOpen, onClose, onMemoryCreated }) {
             onClose();
 
         } catch (error) {
-            console.error("Create memory error:", error);
-
             setError(
                 error.response?.data?.message ||
                 "Something went wrong. Please try again."
