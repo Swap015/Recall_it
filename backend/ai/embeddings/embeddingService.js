@@ -1,26 +1,34 @@
-
 import { pipeline } from "@huggingface/transformers";
 
 const MODEL_NAME = "Xenova/multilingual-e5-small";
+const EMBEDDING_SIZE = 384;
 
-let embeddingPipeline = null;
+let embeddingPipelinePromise = null;
 
-// Load the model once and reuse it.
+// Load the model once and reuse it across requests.
 const getEmbeddingPipeline = async () => {
-  if (!embeddingPipeline) {
-    embeddingPipeline = await pipeline(
+  if (!embeddingPipelinePromise) {
+    embeddingPipelinePromise = pipeline(
       "feature-extraction",
-      MODEL_NAME
-    );
+      MODEL_NAME,
+    ).catch((error) => {
+      // Allow initialization to be retried if loading fails.
+      embeddingPipelinePromise = null;
+
+      throw error;
+    });
   }
 
-  return embeddingPipeline;
+  return embeddingPipelinePromise;
 };
 
 // Use "query" for user questions.
 // Use "passage" for documents, memories and transcript chunks.
-export const generateEmbedding = async (text, inputType = "query") => {
-  if (!text || typeof text !== "string") {
+export const generateEmbedding = async (
+  text,
+  inputType = "query",
+) => {
+  if (typeof text !== "string" || !text.trim()) {
     throw new Error("Text must be a non-empty string.");
   }
 
@@ -39,10 +47,16 @@ export const generateEmbedding = async (text, inputType = "query") => {
 
   const embedding = Array.from(output.data);
 
-  if (embedding.length !== 384) {
+  // Validate embedding dimensions
+  if (embedding.length !== EMBEDDING_SIZE) {
     throw new Error(
-      `Expected 384 dimensions, received ${embedding.length}`
+      `Expected ${EMBEDDING_SIZE} dimensions, received ${embedding.length}`,
     );
+  }
+
+  // Validate numerical values
+  if (!embedding.every(Number.isFinite)) {
+    throw new Error("Embedding contains invalid numerical values.");
   }
 
   return embedding;
