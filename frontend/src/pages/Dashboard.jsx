@@ -17,6 +17,7 @@ import {
   Clock,
   Sparkles,
   ArrowUpRight,
+  Video
 } from "lucide-react";
 
 import AddMemoryModal from "../components/AddMemoryModal";
@@ -59,20 +60,25 @@ function Dashboard() {
       path: "/memories",
     },
     {
+      name: "Documents",
+      icon: FileText,
+      path: "/documents",
+    },
+    {
+      name: "YouTube Library",
+      icon: Video,
+      path: "/youtube",
+    },
+    {
       name: "AI Chat",
       icon: MessageSquare,
       path: "/chat",
     },
     {
-      name: "Knowledge Graph",
-      icon: Network,
-      path: "/knowledge-graph",
+      name: "Semantic Search",
+      icon: Search,
+      path: "/search",
     },
-    {
-      name: "Documents",
-      path: "/documents",
-      icon: FileText,
-    }
   ];
 
 

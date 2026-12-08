@@ -1,6 +1,6 @@
 
 import { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import {
     Send,
     Bot,
@@ -15,13 +15,23 @@ import {
     X,
     Pencil,
     Trash2,
-    History,
+    History, Video
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import api from "../services/api";
+import SourceCard from "../components/SourceCard";
+
 
 function Chat() {
     const navigate = useNavigate();
+
+    const [searchParams, setSearchParams] = useSearchParams();
+
+    const videoRecordId = searchParams.get("videoRecordId");
+
+    const [selectedVideo, setSelectedVideo] = useState(null);
+    const [initializing, setInitializing] = useState(true);
+
     const bottomRef = useRef(null);
 
     const [question, setQuestion] = useState("");
@@ -35,14 +45,56 @@ function Chat() {
     const [editingId, setEditingId] = useState(null);
     const [editingTitle, setEditingTitle] = useState("");
 
+
     useEffect(() => {
-        const loadLatestConversation = async () => {
+        bottomRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "end",
+        });
+    }, [messages, loading]);
+
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const initializeChat = async () => {
             try {
+                setInitializing(true);
+                setError("");
+                setSelectedVideo(null);
+                setConversationId(null);
+                setMessages([]);
+
                 const response = await api.get("/conversations");
+
+                if (cancelled) return;
+
                 const list = response.data.conversations || [];
 
                 setConversations(list);
 
+                // Video-specific chat starts a fresh conversation
+                if (videoRecordId) {
+                    const videoResponse = await api.get("/youtube");
+
+                    if (cancelled) return;
+
+                    const video = videoResponse.data.videos?.find(
+                        (item) =>
+                            item._id === videoRecordId &&
+                            item.status === "completed"
+                    );
+
+                    if (!video) {
+                        setError("This video is unavailable.");
+                        return;
+                    }
+
+                    setSelectedVideo(video);
+                    return;
+                }
+
+                // Normal chat restores the latest conversation
                 if (list.length === 0) return;
 
                 const latest = list[0];
@@ -51,15 +103,34 @@ function Chat() {
                     `/conversations/${latest._id}`
                 );
 
+                if (cancelled) return;
+
                 setConversationId(latest._id);
                 setMessages(chatResponse.data.messages || []);
+
             } catch (error) {
-                console.error("Failed to restore chat:", error);
+                if (!cancelled) {
+                    console.error("Chat initialization failed:", error);
+
+                    setError(
+                        error.response?.data?.message ||
+                        "Failed to initialize chat."
+                    );
+                }
+            } finally {
+                if (!cancelled) {
+                    setInitializing(false);
+                }
             }
         };
 
-        loadLatestConversation();
-    }, []);
+        initializeChat();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [videoRecordId]);
+
 
 
     const loadConversations = async () => {
@@ -72,6 +143,7 @@ function Chat() {
     };
 
     const openConversation = async (id) => {
+        if (loading || initializing || videoRecordId) return;
         try {
             const response = await api.get(`/conversations/${id}`);
 
@@ -104,6 +176,7 @@ function Chat() {
     };
 
     const deleteConversation = async (id) => {
+        if (loading) return;
         if (!window.confirm("Delete this conversation permanently?")) return;
 
         try {
@@ -129,7 +202,14 @@ function Chat() {
 
         const userQuestion = question.trim();
 
-        if (!userQuestion || loading) return;
+        if (
+            !userQuestion ||
+            loading ||
+            initializing ||
+            (videoRecordId && !selectedVideo)
+        ) {
+            return;
+        }
 
         setError("");
         setQuestion("");
@@ -145,6 +225,7 @@ function Chat() {
             const response = await api.post("/documents/ask", {
                 question: userQuestion,
                 conversationId,
+                ...(videoRecordId ? { videoRecordId } : {}),
             });
 
             await loadConversations();
@@ -172,7 +253,7 @@ function Chat() {
     };
 
     const startNewChat = () => {
-        if (loading) return;
+        if (loading || initializing) return;
 
         setMessages([]);
         setQuestion("");
@@ -180,11 +261,17 @@ function Chat() {
         setConversationId(null);
     };
 
-    const suggestions = [
-        "Explain JavaScript concepts from my notes",
-        "Summarize the important things I've learned",
-        "Find connections between my topics",
-    ];
+    const suggestions = videoRecordId
+        ? [
+            "Summarize this video",
+            "Explain the important concepts from this video",
+            "Create revision notes from this video",
+        ]
+        : [
+            "Explain JavaScript concepts from my saved knowledge",
+            "What have I learned from my YouTube videos?",
+            "Find connections between my notes, PDFs and videos",
+        ];
 
     return (
         <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#080B14] text-white">
@@ -236,11 +323,12 @@ function Chat() {
 
 
                     <button
+                        disabled={loading || initializing || Boolean(videoRecordId)}
                         onClick={() => {
                             loadConversations();
                             setHistoryOpen(true);
                         }}
-                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 transition hover:bg-white/10"
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-300 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                         <History size={16} />
                         <span className="hidden sm:inline">History</span>
@@ -248,7 +336,7 @@ function Chat() {
 
                     <button
                         onClick={startNewChat}
-                        disabled={loading}
+                        disabled={loading || initializing}
                         className="flex items-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500 disabled:opacity-40 sm:px-4"
                     >
                         <Plus size={16} />
@@ -385,6 +473,50 @@ function Chat() {
             {/* Chat Workspace */}
             <main className="relative z-10 flex min-h-0 flex-1 flex-col">
 
+
+                {selectedVideo && (
+                    <div className="mx-4 mt-4 flex shrink-0 items-center gap-4 rounded-xl border border-red-500/15 bg-red-500/[0.04] p-3 md:mx-8">
+
+                        <img
+                            src={
+                                selectedVideo.thumbnail ||
+                                `https://img.youtube.com/vi/${selectedVideo.videoId}/hqdefault.jpg`
+                            }
+                            alt={selectedVideo.title}
+                            className="h-14 w-24 shrink-0 rounded-lg object-cover"
+                        />
+
+                        <div className="min-w-0 flex-1">
+
+                            <p className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-red-400">
+                                <Video size={14} />
+                                Video-specific chat
+                            </p>
+
+                            <h3 className="truncate text-sm font-medium text-white">
+                                {selectedVideo.title}
+                            </h3>
+
+                            <p className="mt-1 text-xs text-slate-500">
+                                Searching this video's transcript only
+                            </p>
+
+                        </div>
+
+                        <button
+                            disabled={loading || initializing}
+                            onClick={() => navigate("/youtube")}
+                            className="rounded-lg p-2 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+                            title="Return to YouTube Library"
+                        >
+                            <X size={18} />
+                        </button>
+
+                    </div>
+                )}
+
+
+
                 {/* Messages */}
                 <div className="flex-1 overflow-y-auto px-5 py-6 md:px-10 lg:px-12">
 
@@ -421,9 +553,9 @@ function Chat() {
                                 </h1>
 
                                 <p className="mt-4 max-w-md text-sm leading-7 text-slate-400">
-                                    Ask questions about your uploaded PDFs.
-                                    Explore concepts, discover information,
-                                    and retrieve what you've learned.
+                                    Ask questions across your saved memories, uploaded
+                                    documents, and YouTube videos. Rediscover what you've
+                                    learned and connect your knowledge in one place.
                                 </p>
 
                                 {/* Suggestions */}
@@ -486,51 +618,31 @@ function Chat() {
                                                 </ReactMarkdown>
                                             </div>
 
+
                                             {message.sources?.length > 0 && (
                                                 <div className="mt-6 border-t border-white/[0.08] pt-4">
+
                                                     <p className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                                                        <FileText size={14} className="text-indigo-400" />
+                                                        <FileText
+                                                            size={14}
+                                                            className="text-indigo-400"
+                                                        />
+
                                                         Retrieved from your knowledge
                                                     </p>
 
-
                                                     <div className="flex flex-wrap gap-2">
                                                         {message.sources.map((source, index) => (
-                                                            <div
-                                                                key={
-                                                                    source.sourceType === "pdf"
-                                                                        ? `pdf-${source.documentId}-${source.chunkIndex}`
-                                                                        : `memory-${source.memoryId}-${index}`
-                                                                }
-                                                                className="flex items-center gap-2 rounded-lg border border-white/8 bg-white/3 px-3 py-2"
-                                                            >
-                                                                {source.sourceType === "pdf" ? (
-                                                                    <FileText size={14} className="text-indigo-400" />
-                                                                ) : (
-                                                                    <Brain size={14} className="text-violet-400" />
-                                                                )}
-
-                                                                <div>
-                                                                    <p className="max-w-[180px] truncate text-xs font-medium text-slate-300">
-                                                                        {source.sourceType === "pdf"
-                                                                            ? source.documentTitle
-                                                                            : source.memoryTopic || "Saved memory"}
-                                                                    </p>
-
-                                                                    <p className="text-[10px] text-slate-500">
-                                                                        {source.sourceType === "pdf"
-                                                                            ? `Page ${source.pageNumber}`
-                                                                            : "Saved memory"}
-                                                                        {" · "}
-                                                                        Source [{source.sourceNumber}]
-                                                                    </p>
-                                                                </div>
-                                                            </div>
+                                                            <SourceCard
+                                                                key={`${source.sourceType}-${source.sourceNumber}-${index}`}
+                                                                source={source}
+                                                            />
                                                         ))}
                                                     </div>
 
                                                 </div>
                                             )}
+
                                         </>
                                     )}
                                 </div>
@@ -580,7 +692,11 @@ function Chat() {
                             className="group flex items-end gap-3 rounded-2xl border border-white/10 bg-[#111624] p-2 shadow-2xl shadow-black/30 transition-all focus-within:border-indigo-400/40"
                         >
                             {/* Text Input */}
-                            <textarea
+                            <textarea disabled={
+                                loading ||
+                                initializing ||
+                                Boolean(videoRecordId && !selectedVideo)
+                            }
                                 value={question}
                                 onChange={(e) => setQuestion(e.target.value)}
                                 onKeyDown={(e) => {
@@ -589,7 +705,11 @@ function Chat() {
                                         handleSend(e);
                                     }
                                 }}
-                                placeholder="Ask Recall-It anything about your knowledge..."
+                                placeholder={
+                                    videoRecordId
+                                        ? "Ask anything about this video..."
+                                        : "Ask Recall-It anything about your knowledge..."
+                                }
                                 rows={1}
                                 className="max-h-36 min-h-[48px] min-w-0 flex-1 resize-none bg-transparent px-3 py-3 text-sm leading-6 text-white outline-none placeholder:text-slate-500"
                                 disabled={loading}
@@ -598,7 +718,12 @@ function Chat() {
                             {/* Send Button */}
                             <button
                                 type="submit"
-                                disabled={!question.trim() || loading}
+                                disabled={
+                                    !question.trim() ||
+                                    loading ||
+                                    initializing ||
+                                    Boolean(videoRecordId && !selectedVideo)
+                                }
                                 className="mb-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-lg shadow-indigo-950/40 transition-all hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-30"
                             >
                                 {loading ? (

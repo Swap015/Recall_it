@@ -11,6 +11,7 @@ import Memories from "./pages/Memories";
 import Documents from "./pages/Documents";
 import Search from "./pages/Search";
 import Chat from "./pages/Chat";
+import YouTube from "./pages/YouTube";
 
 
 function App() {
@@ -32,6 +33,8 @@ function App() {
         <Route path="/documents" element={<Documents />} />
         <Route path="/search" element={<Search />} />
         <Route path="/chat" element={<Chat />} />
+        <Route path="/youtube" element={<YouTube />} />
+
       </Route>
 
       {/* Default route */}
