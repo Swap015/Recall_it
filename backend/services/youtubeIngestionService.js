@@ -4,7 +4,10 @@ import qdrant from "../config/qdrant.js";
 import YouTubeVideo from "../models/YouTubeVideo.js";
 import VideoChunk from "../models/VideoChunk.js";
 
-import { getYouTubeTranscript } from "./youtubeTranscriptService.js";
+import {
+  extractVideoId,
+  getYouTubeTranscript,
+} from "./youtubeTranscriptService.js";
 import { createYouTubeChunks } from "./youtubeChunkService.js";
 import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 
@@ -27,18 +30,21 @@ export const ingestYouTubeVideo = async (videoUrl, userId) => {
       throw new Error("User ID is required.");
     }
 
-    // 2. Extract transcript and video details.
-    const transcript = await getYouTubeTranscript(videoUrl);
+    // 2. Extract video ID without consuming API credits.
+    const videoId = extractVideoId(videoUrl);
 
-    // 3. Check whether this user already added this video.
+    // 3. Check duplicate before calling Supadata.
     const existingVideo = await YouTubeVideo.findOne({
       userId,
-      videoId: transcript.videoId,
+      videoId,
     });
 
     if (existingVideo) {
       throw new Error("You have already added this video.");
     }
+
+    // Fetch transcript only for a new video.
+    const transcript = await getYouTubeTranscript(videoUrl);
 
     // 4. Create video record.
     video = await YouTubeVideo.create({
