@@ -48,7 +48,7 @@ export const addYouTubeVideo = async (req, res) => {
   } catch (error) {
     const errorMessage = error.message || "";
 
-    // Handle duplicate video
+    // 1. Handle duplicate video.
     if (
       errorMessage === "You have already added this video." ||
       error.code === 11000
@@ -59,7 +59,7 @@ export const addYouTubeVideo = async (req, res) => {
       });
     }
 
-    // Handle invalid YouTube URL
+    // 2. Handle invalid YouTube URL.
     if (errorMessage.includes("valid YouTube URL")) {
       return res.status(400).json({
         success: false,
@@ -67,15 +67,105 @@ export const addYouTubeVideo = async (req, res) => {
       });
     }
 
-    // Handle unavailable transcript
+    // 3. Handle unavailable transcript.
     if (errorMessage.includes("No transcript available")) {
       return res.status(422).json({
         success: false,
-        message: "No transcript available for this video.",
+        message:
+          "No transcript available for this video. Please try a video with captions.",
       });
     }
 
-    // Log unexpected internal errors
+    // 4. Handle unavailable or restricted videos.
+    if (
+      errorMessage === "YouTube video is unavailable." ||
+      errorMessage === "Unable to access this YouTube video."
+    ) {
+      return res.status(422).json({
+        success: false,
+        message:
+          "This YouTube video is unavailable or restricted. Please try another video.",
+      });
+    }
+
+    // 5. Handle exhausted Supadata credits.
+    if (errorMessage === "YouTube transcript credits exhausted.") {
+      logError("YouTube transcript credits exhausted:", error);
+
+      return res.status(503).json({
+        success: false,
+        message:
+          "The monthly YouTube transcript limit has been reached. Please try again later.",
+      });
+    }
+
+    // 6. Handle external API request limits.
+    if (errorMessage.includes("YouTube transcript request limit reached")) {
+      return res.status(429).json({
+        success: false,
+        message: "Too many transcript requests. Please try again shortly.",
+      });
+    }
+
+    // 7. Handle request timeout.
+    if (error.name === "TimeoutError" || error.name === "AbortError") {
+      logError("YouTube processing timeout:", error);
+
+      return res.status(504).json({
+        success: false,
+        message: "YouTube video processing timed out. Please try again.",
+      });
+    }
+
+    // 8. Handle transcript provider configuration errors.
+    if (
+      errorMessage === "SUPADATA_API_KEY is not configured." ||
+      errorMessage === "Invalid Supadata API credentials."
+    ) {
+      logError("YouTube provider configuration error:", error);
+
+      return res.status(503).json({
+        success: false,
+        message: "YouTube transcript service is temporarily unavailable.",
+      });
+    }
+
+    // 9. Handle transcript not immediately available.
+    if (errorMessage.includes("Transcript is not immediately available")) {
+      return res.status(422).json({
+        success: false,
+        message:
+          "The transcript is currently unavailable. Please try another video.",
+      });
+    }
+
+    // 10. Handle unexpected provider responses.
+    if (
+      errorMessage.startsWith("Supadata API failed") ||
+      errorMessage === "Unable to retrieve YouTube video details." ||
+      errorMessage === "Invalid transcript segment timestamps."
+    ) {
+      logError("YouTube transcript provider error:", error);
+
+      return res.status(502).json({
+        success: false,
+        message:
+          "Unable to retrieve YouTube video information. Please try again later.",
+      });
+    }
+
+    // 11. Handle external API connection failure.
+    if (error instanceof TypeError && errorMessage === "fetch failed") {
+      logError("External API connection error:", error);
+
+      return res.status(503).json({
+        success: false,
+        message:
+          "An external service is temporarily unavailable. Please try again later.",
+      });
+    }
+
+    // 12. Handle unexpected internal errors.
     logError("YouTube ingestion error:", error);
 
     return res.status(500).json({
