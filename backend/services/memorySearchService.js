@@ -4,7 +4,7 @@ import qdrant from "../config/qdrant.js";
 import Memory from "../models/Memory.js";
 import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 const EMBEDDING_SIZE = 384;
 const MAX_SEARCH_LIMIT = 50;
 

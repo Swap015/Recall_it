@@ -4,7 +4,7 @@ import YouTubeVideo from "../models/YouTubeVideo.js";
 import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 import mongoose from "mongoose";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 const EMBEDDING_SIZE = 384;
 const MAX_SEARCH_LIMIT = 50;
 

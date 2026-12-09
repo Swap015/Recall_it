@@ -1,69 +1,77 @@
-import { pipeline } from "@huggingface/transformers";
+import "dotenv/config";
 
-const MODEL_NAME = "Xenova/multilingual-e5-small";
+const MODEL = "gemini-embedding-001";
 const EMBEDDING_SIZE = 384;
 
-let embeddingPipelinePromise = null;
-
-// Load the model once and reuse it across requests.
-const getEmbeddingPipeline = async () => {
-  if (!embeddingPipelinePromise) {
-    embeddingPipelinePromise = pipeline(
-      "feature-extraction",
-      MODEL_NAME,
-    ).catch((error) => {
-      // Allow initialization to be retried if loading fails.
-      embeddingPipelinePromise = null;
-
-      throw error;
-    });
+export const generateEmbedding = async (text, inputType = "passage") => {
+  if (typeof text !== "string" || !text.trim()) {
+    throw new Error("Valid text is required.");
   }
 
-  return embeddingPipelinePromise;
-};
-
-// Use "query" for user questions.
-// Use "passage" for documents, memories and transcript chunks.
-export const generateEmbedding = async (
-  text,
-  inputType = "query",
-) => {
-  if (typeof text !== "string" || !text.trim()) {
-    throw new Error("Text must be a non-empty string.");
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is not configured.");
   }
 
   if (!["query", "passage"].includes(inputType)) {
     throw new Error("Invalid embedding input type.");
   }
 
-  const extractor = await getEmbeddingPipeline();
+  const taskType =
+    inputType === "query" ? "RETRIEVAL_QUERY" : "RETRIEVAL_DOCUMENT";
 
-  const prefixedText = `${inputType}: ${text}`;
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:embedContent`,
+    {
+      method: "POST",
 
-  const output = await extractor(prefixedText, {
-    pooling: "mean",
-    normalize: true,
-  });
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": process.env.GEMINI_API_KEY,
+      },
 
-  const embedding = Array.from(output.data);
+      body: JSON.stringify({
+        model: `models/${MODEL}`,
 
-  // Validate embedding dimensions
-  if (embedding.length !== EMBEDDING_SIZE) {
-    throw new Error(
-      `Expected ${EMBEDDING_SIZE} dimensions, received ${embedding.length}`,
-    );
+        content: {
+          parts: [{ text: text.trim() }],
+        },
+
+        taskType,
+        outputDimensionality: EMBEDDING_SIZE,
+      }),
+
+      signal: AbortSignal.timeout(30000),
+    },
+  );
+
+  if (!response.ok) {
+    throw new Error(`Embedding API failed with status ${response.status}`);
   }
 
-  // Validate numerical values
-  if (!embedding.every(Number.isFinite)) {
-    throw new Error("Embedding contains invalid numerical values.");
+  const data = await response.json();
+
+  const vector = data.embedding?.values;
+
+  if (
+    !Array.isArray(vector) ||
+    vector.length !== EMBEDDING_SIZE ||
+    !vector.every(Number.isFinite)
+  ) {
+    throw new Error("Invalid embedding vector.");
   }
 
-  return embedding;
+  // Normalize the embedding
+  const magnitude = Math.sqrt(
+    vector.reduce((sum, value) => sum + value * value, 0),
+  );
+
+  if (!Number.isFinite(magnitude) || magnitude === 0) {
+    throw new Error("Invalid embedding magnitude.");
+  }
+
+  return vector.map((value) => value / magnitude);
 };
 
-// Convenience functions to prevent accidentally using
-// the wrong prefix.
 export const generateQueryEmbedding = (text) => {
   return generateEmbedding(text, "query");
 };

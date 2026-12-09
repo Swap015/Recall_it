@@ -8,7 +8,7 @@ import {
 
 import qdrant from "../config/qdrant.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 const EMBEDDING_SIZE = 384;
 
 

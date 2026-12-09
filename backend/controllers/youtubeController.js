@@ -5,7 +5,7 @@ import YouTubeVideo from "../models/YouTubeVideo.js";
 import VideoChunk from "../models/VideoChunk.js";
 import qdrant from "../config/qdrant.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 
 // ==========================================
 // ERROR LOGGING

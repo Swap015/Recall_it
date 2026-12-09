@@ -7,7 +7,7 @@ import {
   generatePassageEmbedding,
 } from "../embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 
 // Save a new memory in Qdrant
 export const saveMemory = async (

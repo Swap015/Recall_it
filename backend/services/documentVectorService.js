@@ -1,7 +1,7 @@
 import qdrant from "../config/qdrant.js";
 import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 
 const BATCH_SIZE = 10;
 const EMBEDDING_SIZE = 384;

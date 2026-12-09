@@ -2,7 +2,7 @@ import qdrant from "../config/qdrant.js";
 import { generateQueryEmbedding } from "../ai/embeddings/embeddingService.js";
 import Document from "../models/Document.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 
 export const searchDocuments = async (
   query,

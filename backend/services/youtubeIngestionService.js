@@ -8,7 +8,7 @@ import { getYouTubeTranscript } from "./youtubeTranscriptService.js";
 import { createYouTubeChunks } from "./youtubeChunkService.js";
 import { generatePassageEmbedding } from "../ai/embeddings/embeddingService.js";
 
-const COLLECTION_NAME = "recallit_knowledge_e5";
+const COLLECTION_NAME = "recallit_knowledge_gemini";
 const EMBEDDING_SIZE = 384;
 const BATCH_SIZE = 10;
 
