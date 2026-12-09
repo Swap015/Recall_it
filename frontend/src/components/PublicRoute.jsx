@@ -1,12 +1,13 @@
 import { Navigate, Outlet } from "react-router";
 import { useAuth } from "../context/useAuth";
+import SessionLoader from "./SessionLoader";
 
 function PublicRoute() {
     const { user, loading } = useAuth();
 
     // Wait for authentication check
     if (loading) {
-        return <div>Checking your session...</div>;
+        return <SessionLoader />;
     }
 
     // Already logged in? Go to dashboard

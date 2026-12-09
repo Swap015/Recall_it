@@ -13,8 +13,7 @@ const AuthProvider = ({ children }) => {
             const response = await api.get("/auth/me");
             setUser(response.data.user);
 
-        } catch (error) {
-            console.log("Authentication check failed:", error);
+        } catch  {
             setUser(null);
         } finally {
             setLoading(false);
