@@ -1,8 +1,9 @@
 import jwt from "jsonwebtoken";
-import crypto from "node:crypto";
+import mongoose from "mongoose";
 import RefreshToken from "../models/RefreshToken.js";
 
 const ACCESS_TOKEN_EXPIRY = 15 * 60 * 1000;
+
 const REFRESH_TOKEN_EXPIRY = 7 * 24 * 60 * 60 * 1000;
 
 // ==========================================
@@ -10,25 +11,78 @@ const REFRESH_TOKEN_EXPIRY = 7 * 24 * 60 * 60 * 1000;
 // ==========================================
 
 export const generateAccessToken = (userId) => {
-  return jwt.sign({ userId: userId.toString() }, process.env.JWT_SECRET, {
-    expiresIn: ACCESS_TOKEN_EXPIRY / 1000,
-  });
+  return jwt.sign(
+    {
+      userId: userId.toString(),
+      type: "access",
+    },
+    process.env.JWT_SECRET,
+    {
+      expiresIn: ACCESS_TOKEN_EXPIRY / 1000,
+    },
+  );
 };
 
 // ==========================================
 // GENERATE REFRESH TOKEN
 // ==========================================
 
-export const generateRefreshToken = () => {
-  return crypto.randomBytes(48).toString("hex");
+export const generateRefreshToken = (userId, tokenId) => {
+  return jwt.sign(
+    {
+      userId: userId.toString(),
+      type: "refresh",
+    },
+    process.env.JWT_REFRESH_SECRET,
+    {
+      expiresIn: REFRESH_TOKEN_EXPIRY / 1000,
+      jwtid: tokenId.toString(),
+    },
+  );
 };
 
 // ==========================================
-// HASH REFRESH TOKEN
+// VERIFY REFRESH TOKEN
 // ==========================================
 
-export const hashToken = (token) => {
-  return crypto.createHash("sha256").update(token).digest("hex");
+export const verifyRefreshToken = (token) => {
+  if (typeof token !== "string" || !token) {
+    return null;
+  }
+
+  if (!process.env.JWT_REFRESH_SECRET) {
+    throw new Error("JWT_REFRESH_SECRET is not configured.");
+  }
+
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
+      algorithms: ["HS256"],
+    });
+
+    if (
+      typeof decoded !== "object" ||
+      decoded === null ||
+      decoded.type !== "refresh" ||
+      typeof decoded.userId !== "string" ||
+      typeof decoded.jti !== "string" ||
+      !mongoose.isObjectIdOrHexString(decoded.userId) ||
+      !mongoose.isObjectIdOrHexString(decoded.jti)
+    ) {
+      return null;
+    }
+
+    return decoded;
+  } catch (error) {
+    if (
+      error.name === "TokenExpiredError" ||
+      error.name === "JsonWebTokenError" ||
+      error.name === "NotBeforeError"
+    ) {
+      return null;
+    }
+
+    throw error;
+  }
 };
 
 // ==========================================
@@ -47,14 +101,19 @@ export const cookieOptions = {
 // ==========================================
 
 export const issueTokens = async (userId, res) => {
+  // Generate a unique identity for the refresh token
+  const tokenId = new mongoose.Types.ObjectId();
+
+  // Generate access token
   const accessToken = generateAccessToken(userId);
 
-  const refreshToken = generateRefreshToken();
+  // Generate refresh token
+  const refreshToken = generateRefreshToken(userId, tokenId);
 
-  // Store only hashed refresh token in MongoDB
+  // Store refresh session in MongoDB
   await RefreshToken.create({
+    _id: tokenId,
     userId,
-    tokenHash: hashToken(refreshToken),
     expiresAt: new Date(Date.now() + REFRESH_TOKEN_EXPIRY),
   });
 
@@ -68,6 +127,23 @@ export const issueTokens = async (userId, res) => {
   res.cookie("refreshToken", refreshToken, {
     ...cookieOptions,
     maxAge: REFRESH_TOKEN_EXPIRY,
+  });
+};
+
+// ==========================================
+// REVOKE REFRESH TOKEN
+// ==========================================
+
+export const revokeRefreshToken = async (token) => {
+  const decoded = verifyRefreshToken(token);
+
+  if (!decoded) {
+    return;
+  }
+
+  await RefreshToken.deleteOne({
+    _id: decoded.jti,
+    userId: decoded.userId,
   });
 };
 

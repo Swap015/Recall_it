@@ -24,16 +24,45 @@ const PORT = process.env.PORT || 5000;
 // VALIDATE ENVIRONMENT VARIABLES
 // ==========================================
 
-const requiredEnvVariables = ["CLIENT_URL", "MONGODB_URI", "JWT_SECRET"];
+const requiredEnvVariables = [
+  "CLIENT_URL",
+  "MONGODB_URI",
+  "JWT_SECRET",
+  "JWT_REFRESH_SECRET",
+];
 
 for (const variable of requiredEnvVariables) {
-  if (!process.env[variable]) {
+  if (!process.env[variable]?.trim()) {
     console.error(`Missing environment variable: ${variable}`);
     process.exit(1);
   }
 }
 
-const CLIENT_ORIGIN = new URL(process.env.CLIENT_URL).origin;
+// Access and refresh tokens must use different secrets
+if (process.env.JWT_SECRET === process.env.JWT_REFRESH_SECRET) {
+  console.error("JWT_SECRET and JWT_REFRESH_SECRET must be different.");
+
+  process.exit(1);
+}
+
+// ==========================================
+// VALIDATE CLIENT URL
+// ==========================================
+
+let CLIENT_ORIGIN;
+
+try {
+  const clientUrl = new URL(process.env.CLIENT_URL);
+
+  if (!["http:", "https:"].includes(clientUrl.protocol)) {
+    throw new Error("Unsupported URL protocol.");
+  }
+
+  CLIENT_ORIGIN = clientUrl.origin;
+} catch {
+  console.error("CLIENT_URL must be a valid HTTP or HTTPS URL.");
+  process.exit(1);
+}
 
 // ==========================================
 // MIDDLEWARE
@@ -127,6 +156,9 @@ const startServer = async () => {
     console.error("Server startup failed:", {
       name: error.name,
       code: error.code,
+      ...(process.env.NODE_ENV !== "production" && {
+        message: error.message,
+      }),
     });
 
     await mongoose.disconnect();

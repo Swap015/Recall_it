@@ -7,7 +7,6 @@ const authMiddleware = async (req, res, next) => {
     // 1. Get access token from cookies
     const token = req.cookies?.accessToken;
 
-    // Missing or expired access token cookie
     if (!token || typeof token !== "string") {
       return res.status(401).json({
         success: false,
@@ -21,15 +20,16 @@ const authMiddleware = async (req, res, next) => {
       throw new Error("JWT_SECRET is not configured.");
     }
 
-    // 3. Verify JWT
+    // 3. Verify access JWT
     const decoded = jwt.verify(token, process.env.JWT_SECRET, {
       algorithms: ["HS256"],
     });
 
-    // 4. Validate decoded user ID
+    // 4. Validate decoded token
     if (
       typeof decoded !== "object" ||
       decoded === null ||
+      decoded.type !== "access" ||
       typeof decoded.userId !== "string" ||
       !mongoose.isObjectIdOrHexString(decoded.userId)
     ) {
@@ -56,10 +56,10 @@ const authMiddleware = async (req, res, next) => {
       userId: user._id.toString(),
     };
 
-    // 7. Continue to the protected controller
+    // 7. Continue to protected controller
     return next();
   } catch (error) {
-    // 8. Access token has expired
+    // 8. Access token expired
     if (error.name === "TokenExpiredError") {
       return res.status(401).json({
         success: false,
@@ -77,7 +77,7 @@ const authMiddleware = async (req, res, next) => {
       });
     }
 
-    // 10. Unexpected internal errors
+    // 10. Unexpected errors
     console.error("Authentication middleware error:", {
       name: error.name,
       code: error.code,

@@ -1,10 +1,12 @@
 import bcrypt from "bcrypt";
+
 import User from "../models/User.js";
 import RefreshToken from "../models/RefreshToken.js";
 
 import {
   issueTokens,
-  hashToken,
+  verifyRefreshToken,
+  revokeRefreshToken,
   clearAuthCookies,
 } from "../services/tokenService.js";
 
@@ -31,7 +33,7 @@ export const registerUser = async (req, res) => {
       });
     }
 
-    // 2. Validate password before hashing
+    // 2. Validate password
     if (password.length < 8) {
       return res.status(400).json({
         success: false,
@@ -94,7 +96,6 @@ export const registerUser = async (req, res) => {
       code: error.code,
     });
 
-    // Handle duplicate email race condition
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
@@ -130,10 +131,10 @@ export const loginUser = async (req, res) => {
       });
     }
 
-    // 2. Find user by email
+    // 2. Find user
     const user = await User.findOne({
       email: email.toLowerCase().trim(),
-    });
+    }).select("+password");
 
     if (!user) {
       return res.status(401).json({
@@ -152,16 +153,10 @@ export const loginUser = async (req, res) => {
       });
     }
 
-    // 4. Revoke previous refresh token from this browser
-    const previousRefreshToken = req.cookies?.refreshToken;
+    // 4. Revoke previous refresh token from browser
+    await revokeRefreshToken(req.cookies?.refreshToken);
 
-    if (typeof previousRefreshToken === "string") {
-      await RefreshToken.deleteOne({
-        tokenHash: hashToken(previousRefreshToken),
-      });
-    }
-
-    // 5. Generate access token and refresh token
+    // 5. Generate access JWT and refresh JWT
     await issueTokens(user._id, res);
 
     // 6. Send response
@@ -243,16 +238,10 @@ export const refreshAccessToken = async (req, res) => {
       });
     }
 
-    // 2. Hash the received refresh token
-    const tokenHash = hashToken(refreshToken);
+    // 2. Verify refresh JWT
+    const decoded = verifyRefreshToken(refreshToken);
 
-    // 3. Find and consume the existing token atomically
-    const storedToken = await RefreshToken.findOneAndDelete({
-      tokenHash,
-      expiresAt: { $gt: new Date() },
-    });
-
-    if (!storedToken) {
+    if (!decoded) {
       return res.status(401).json({
         success: false,
         message: "Invalid or expired refresh token.",
@@ -260,10 +249,12 @@ export const refreshAccessToken = async (req, res) => {
       });
     }
 
-    // 4. Verify that user still exists
-    const user = await User.findById(storedToken.userId).select("_id");
+    // 3. Verify that the user still exists
+    const user = await User.findById(decoded.userId).select("_id");
 
     if (!user) {
+      await revokeRefreshToken(refreshToken);
+
       clearAuthCookies(res);
 
       return res.status(401).json({
@@ -273,7 +264,24 @@ export const refreshAccessToken = async (req, res) => {
       });
     }
 
-    // 5. Generate and store new tokens
+    // 4. Find and consume old refresh session
+    const storedToken = await RefreshToken.findOneAndDelete({
+      _id: decoded.jti,
+      userId: decoded.userId,
+      expiresAt: {
+        $gt: new Date(),
+      },
+    });
+
+    if (!storedToken) {
+      return res.status(401).json({
+        success: false,
+        message: "Refresh token expired or already revoked.",
+        code: "SESSION_EXPIRED",
+      });
+    }
+
+    // 5. Generate new access and refresh JWTs
     await issueTokens(user._id, res);
 
     // 6. Send response
@@ -300,15 +308,11 @@ export const refreshAccessToken = async (req, res) => {
 
 export const logoutUser = async (req, res) => {
   try {
-    // 1. Get refresh token from cookie
+    // 1. Get refresh token
     const refreshToken = req.cookies?.refreshToken;
 
-    // 2. Revoke refresh token from MongoDB
-    if (typeof refreshToken === "string") {
-      await RefreshToken.deleteOne({
-        tokenHash: hashToken(refreshToken),
-      });
-    }
+    // 2. Revoke refresh session from MongoDB
+    await revokeRefreshToken(refreshToken);
 
     // 3. Clear both authentication cookies
     clearAuthCookies(res);

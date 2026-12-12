@@ -9,19 +9,19 @@ const refreshTokenSchema = new mongoose.Schema(
       index: true,
     },
 
-    tokenHash: {
-      type: String,
-      required: true,
-      unique: true,
-    },
-
     expiresAt: {
       type: Date,
       required: true,
       index: { expires: 0 },
     },
   },
-  { timestamps: true },
+  {
+    timestamps: true,
+    collection: "jwt_refresh_sessions",
+  },
 );
 
-export default mongoose.model("RefreshToken", refreshTokenSchema);
+export default mongoose.model(
+  "RefreshToken",
+  refreshTokenSchema,
+);
