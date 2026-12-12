@@ -435,3 +435,179 @@ export const askDocumentQuestion = async (req, res) => {
     });
   }
 };
+
+export const askDocumentQuestionStream = async (req, res) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const abort = () => controller.abort();
+  res.once("close", abort);
+  const send = (data) => {
+    signal.throwIfAborted();
+    res.write(`data: ${JSON.stringify(data)}\n\n`);
+  };
+  let heartbeat;
+  try {
+    const userId = req.user.userId;
+
+    const { question: rawQuestion, videoRecordId } = req.body ?? {};
+
+    let { conversationId } = req.body ?? {};
+
+    // Validate question
+    if (typeof rawQuestion !== "string" || !rawQuestion.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a question.",
+      });
+    }
+
+    const question = rawQuestion.trim();
+
+    if (question.length > 1000) {
+      return res.status(400).json({
+        success: false,
+        message: "Question is too long.",
+      });
+    }
+
+    // Validate selected YouTube video
+    if (videoRecordId) {
+      if (
+        typeof videoRecordId !== "string" ||
+        !mongoose.isValidObjectId(videoRecordId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid YouTube video ID.",
+        });
+      }
+
+      const video = await YouTubeVideo.findOne({
+        _id: videoRecordId,
+        userId,
+        status: "completed",
+      }).select("_id");
+
+      if (!video) {
+        return res.status(404).json({
+          success: false,
+          message: "YouTube video not found.",
+        });
+      }
+    }
+
+    // 1. Find existing conversation or create a new one
+    let conversation;
+
+    if (conversationId) {
+      if (
+        typeof conversationId !== "string" ||
+        !mongoose.isValidObjectId(conversationId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid conversation ID.",
+        });
+      }
+
+      conversation = await Conversation.findOne({
+        _id: conversationId,
+        userId,
+      });
+
+      if (!conversation) {
+        return res.status(404).json({
+          success: false,
+          message: "Conversation not found.",
+        });
+      }
+    }
+
+    const history = conversation
+      ? await ChatMessage.find({
+          conversationId: conversation._id,
+          userId,
+        })
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(10)
+          .select("role content")
+          .lean()
+      : [];
+    history.reverse();
+    signal.throwIfAborted();
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+    heartbeat = setInterval(() => {
+      if (!signal.aborted && !res.writableEnded) res.write(": heartbeat\n\n");
+    }, 15000);
+    const result = await generateRagAnswer(question, userId, history, {
+      videoRecordId: videoRecordId || null,
+      signal,
+      onStatus: (message) => send({ type: "status", message }),
+      onChunk: (content) => send({ type: "chunk", content }),
+    });
+    signal.throwIfAborted();
+    // Commit both messages only after generation succeeds.
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        signal.throwIfAborted();
+        if (!conversationId) {
+          [conversation] = await Conversation.create(
+            [{ userId, title: "New chat" }],
+            { session },
+          );
+        } else {
+          conversation = await Conversation.findOne({
+            _id: conversationId,
+            userId,
+          }).session(session);
+          if (!conversation) throw new Error("Conversation no longer exists.");
+        }
+        await ChatMessage.insertMany(
+          [
+            {
+              conversationId: conversation._id,
+              userId,
+              role: "user",
+              content: question,
+            },
+            {
+              conversationId: conversation._id,
+              userId,
+              role: "assistant",
+              content: result.answer,
+              sources: result.sources,
+            },
+          ],
+          { session },
+        );
+        if (conversation.title === "New chat") {
+          conversation.title =
+            question.length > 50 ? question.slice(0, 47) + "..." : question;
+        }
+        conversation.updatedAt = new Date();
+        await conversation.save({ session });
+        signal.throwIfAborted();
+      });
+    } finally {
+      await session.endSession();
+    }
+    send({ type: "done", conversationId: conversation._id, ...result });
+    res.end();
+  } catch (error) {
+    if (signal.aborted) return;
+    logError("RAG streaming error:", error);
+    if (!res.headersSent)
+      return res
+        .status(500)
+        .json({ success: false, message: "Failed to generate an answer." });
+    send({ type: "error", message: "Failed to generate or save the answer." });
+    res.end();
+  } finally {
+    clearInterval(heartbeat);
+    res.removeListener("close", abort);
+  }
+};

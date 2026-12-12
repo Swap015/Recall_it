@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import {
     ArrowLeft,
     ArrowUp,
+    Square,
     ArrowUpRight,
     Brain,
     Sparkles,
@@ -25,6 +26,7 @@ import {
 
 import ReactMarkdown from "react-markdown";
 import api from "../services/api";
+import { streamAnswer } from "../services/streamApi";
 import SourceCard from "../components/SourceCard";
 
 const iconButton =
@@ -36,6 +38,8 @@ function Chat() {
 
     const videoRecordId = searchParams.get("videoRecordId");
 
+    const streamRef = useRef(null);
+    const [streamStatus, setStreamStatus] = useState("");
     const bottomRef = useRef(null);
     const inputRef = useRef(null);
 
@@ -76,7 +80,7 @@ function Chat() {
     // Scroll to the latest message
     useEffect(() => {
         bottomRef.current?.scrollIntoView({
-            behavior: "smooth",
+            behavior: loading ? "instant" : "smooth",
             block: "end",
         });
     }, [messages, loading]);
@@ -119,6 +123,7 @@ function Chat() {
     // Initialize chat
     useEffect(() => {
         let cancelled = false;
+        setLoading(false);
 
         const initializeChat = async () => {
             try {
@@ -189,6 +194,8 @@ function Chat() {
 
         return () => {
             cancelled = true;
+            streamRef.current?.abort();
+            streamRef.current = null;
         };
     }, [videoRecordId]);
 
@@ -283,68 +290,47 @@ function Chat() {
     // Send message
     const handleSend = async (e) => {
         e?.preventDefault();
-
         const userQuestion = question.trim();
-
-        if (!userQuestion || blocked) return;
-
+        if (!userQuestion || blocked || streamRef.current) return;
+        const controller = new AbortController();
+        streamRef.current = controller;
+        const active = () => streamRef.current === controller;
+        const previousMessages = messages;
         setError("");
         setQuestion("");
-
-        setMessages((prev) => [
-            ...prev,
-            {
-                role: "user",
-                content: userQuestion,
-            },
-        ]);
-
         setLoading(true);
-
+        setStreamStatus("Connecting...");
+        setMessages(prev => [...prev, { role: "user", content: userQuestion },
+        { role: "assistant", content: "", sources: [], streaming: true }]);
         try {
-            const response = await api.post("/documents/ask", {
-                question: userQuestion,
-                conversationId,
-                ...(videoRecordId ? { videoRecordId } : {}),
-            });
-
-            const data = response.data;
-
-            setConversationId(data.conversationId);
-
-            setMessages((prev) => [
-                ...prev,
-                {
-                    role: "assistant",
-                    content: data.answer,
-                    sources: data.sources || [],
-                },
-            ]);
-
-            await loadConversations();
-        } catch (error) {
-            setError(
-                error.response?.data?.message ||
-                "Something went wrong. Please try again."
-            );
-
-            // Restore the question for retry
-            setQuestion(userQuestion);
-
-            setMessages((prev) => {
-                const last = prev[prev.length - 1];
-
-                if (
-                    last?.role === "user" &&
-                    last.content === userQuestion
-                ) {
-                    return prev.slice(0, -1);
+            const data = await streamAnswer({
+                question: userQuestion, conversationId,
+                ...(videoRecordId ? { videoRecordId } : {})
+            }, event => {
+                if (!active()) return;
+                if (event.type === "status") setStreamStatus(event.message);
+                if (event.type === "chunk") {
+                    setMessages(prev => prev.map((message, index) => index === prev.length - 1
+                        ? { ...message, content: message.content + event.content } : message));
                 }
-
-                return prev;
-            });
+                if (event.type === "done") {
+                    setConversationId(event.conversationId);
+                    setMessages(prev => prev.map((message, index) => index === prev.length - 1
+                        ? { role: "assistant", content: event.answer, sources: event.sources || [] } : message));
+                }
+            }, controller.signal);
+            if (active() && data) await loadConversations();
+        } catch (error) {
+            if (!active()) return;
+            setMessages(previousMessages);
+            setQuestion(userQuestion);
+            setError(controller.signal.aborted ? "Generation stopped. Check history if it completed just before stopping." : error.message || "Generation failed. Check history before retrying.");
         } finally {
-            setLoading(false);
+            if (active()) {
+                streamRef.current = null;
+                setLoading(false);
+                setStreamStatus("");
+            }
         }
     };
 
@@ -473,16 +459,14 @@ function Chat() {
                     </div>
 
                     <button
-                        type="submit"
-                        disabled={blocked || !question.trim()}
-                        aria-label="Send message"
+                        type={loading ? "button" : "submit"}
+                        onClick={loading ? () => streamRef.current?.abort() : undefined}
+                        disabled={!loading && (blocked || !question.trim())}
+                        aria-label={loading ? "Stop generating" : "Send message"}
                         className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500 text-white transition hover:bg-indigo-400 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-500"
                     >
                         {loading ? (
-                            <Loader2
-                                size={19}
-                                className="animate-spin"
-                            />
+                            <Square size={17} fill="currentColor" />
                         ) : (
                             <ArrowUp size={21} strokeWidth={2.5} />
                         )}
@@ -1183,7 +1167,7 @@ function Chat() {
                                         ">
 
                                             <ReactMarkdown>
-                                                {message.content || ""}
+                                                {message.content || (message.streaming ? streamStatus : "")}
                                             </ReactMarkdown>
 
                                         </div>
@@ -1232,6 +1216,7 @@ function Chat() {
                                         <div className="mt-5 flex items-center gap-4">
 
                                             <button
+                                                disabled={message.streaming}
                                                 onClick={() =>
                                                     copyResponse(
                                                         message.content,
@@ -1265,7 +1250,7 @@ function Chat() {
                             })}
 
                             {/* Loading response */}
-                            {loading && (
+                            {loading && !messages.some(message => message.streaming) && (
                                 <div
                                     role="status"
                                     className="mb-8 flex items-start gap-3"

@@ -144,7 +144,7 @@ export const generateRagAnswer = async (
   question,
   userId,
   history = [],
-  { videoRecordId = null } = {},
+  { videoRecordId = null, onChunk, onStatus, signal } = {},
 ) => {
   // ========================================
   // 1. VALIDATE INPUT
@@ -166,12 +166,16 @@ export const generateRagAnswer = async (
   // 2. REWRITE THE QUESTION
   // ========================================
 
+  signal?.throwIfAborted();
+  onStatus?.("Understanding your question");
   const searchQuery = await rewriteSearchQuery(question, history);
 
   // ========================================
   // 3. GENERATE QUERY EMBEDDING ONLY ONCE
   // ========================================
 
+  signal?.throwIfAborted();
+  onStatus?.("Generating query embedding");
   const queryVector = await generateQueryEmbedding(searchQuery);
 
   if (
@@ -186,6 +190,8 @@ export const generateRagAnswer = async (
   // 4. RETRIEVE RELEVANT SOURCES
   // ========================================
 
+  signal?.throwIfAborted();
+  onStatus?.("Searching your knowledge");
   const [documentChunks, memoryChunks, youtubeChunks] = videoRecordId
     ? [
         [],
@@ -244,6 +250,8 @@ export const generateRagAnswer = async (
     .sort((a, b) => b.score - a.score);
 
   // Skip reranking if no candidates are available.
+  signal?.throwIfAborted();
+  onStatus?.("Reranking sources");
   const relevantChunks =
     candidateChunks.length > 0
       ? await rerankChunks(searchQuery, candidateChunks, MAX_CONTEXT_SOURCES)
@@ -427,27 +435,42 @@ ${context}
   // 10. GENERATE FINAL ANSWER
   // ========================================
 
-  const response = await groq.chat.completions.create({
+  signal?.throwIfAborted();
+  onStatus?.("Generating answer");
+  const params = {
     model: "openai/gpt-oss-20b",
     temperature: 0.2,
-
     messages: [
-      {
-        role: "system",
-        content: systemPrompt,
-      },
-
+      { role: "system", content: systemPrompt },
       ...conversationHistory,
-
-      {
-        role: "user",
-        content: question,
-      },
+      { role: "user", content: question },
     ],
-  });
-
-  // Validate Groq response.
-  const answer = response.choices?.[0]?.message?.content?.trim();
+  };
+  let answer;
+  if (onChunk) {
+    const stream = await groq.chat.completions.create(
+      { ...params, stream: true },
+      { signal },
+    );
+    let fullAnswer = "";
+    let finishReason;
+    for await (const chunk of stream) {
+      signal?.throwIfAborted();
+      const choice = chunk.choices?.[0];
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const text = choice?.delta?.content || "";
+      if (text) {
+        fullAnswer += text;
+        await onChunk(text);
+      }
+    }
+    if (finishReason !== "stop") throw new Error("Incomplete AI response.");
+    answer = fullAnswer.trim();
+  } else {
+    const response = await groq.chat.completions.create(params);
+    answer = response.choices?.[0]?.message?.content?.trim();
+  }
+  signal?.throwIfAborted();
 
   if (!answer) {
     throw new Error("AI returned an empty response.");
