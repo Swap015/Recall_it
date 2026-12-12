@@ -103,11 +103,7 @@ const requestSupadata = async (endpoint, params = {}) => {
 
   const data = await response.json();
 
-  console.log("Supadata request completed:", {
-    endpoint,
-    status: response.status,
-    credits: response.headers.get("x-billable-requests"),
-  });
+  
 
   return data;
 };

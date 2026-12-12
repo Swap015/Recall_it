@@ -1,8 +1,17 @@
 import bcrypt from "bcrypt";
-import jwt from "jsonwebtoken";
 import User from "../models/User.js";
+import RefreshToken from "../models/RefreshToken.js";
 
-// POST: Register a new user
+import {
+  issueTokens,
+  hashToken,
+  clearAuthCookies,
+} from "../services/tokenService.js";
+
+// ==========================================
+// REGISTER USER
+// ==========================================
+
 export const registerUser = async (req, res) => {
   try {
     const { name, email, password } = req.body ?? {};
@@ -22,9 +31,32 @@ export const registerUser = async (req, res) => {
       });
     }
 
-    // 2. Check whether user already exists
+    // 2. Validate password before hashing
+    if (password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "Password must be at least 8 characters.",
+      });
+    }
+
+    if (Buffer.byteLength(password, "utf8") > 72) {
+      return res.status(400).json({
+        success: false,
+        message: "Password is too long.",
+      });
+    }
+
+    // 3. Normalize and validate email
     const normalizedEmail = email.trim().toLowerCase();
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address.",
+      });
+    }
+
+    // 4. Check whether user already exists
     const existingUser = await User.findOne({
       email: normalizedEmail,
     });
@@ -36,17 +68,17 @@ export const registerUser = async (req, res) => {
       });
     }
 
-    // 3. Hash password
+    // 5. Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // 4. Create user
+    // 6. Create user
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       password: hashedPassword,
     });
 
-    // 5. Send response
+    // 7. Send response
     return res.status(201).json({
       success: true,
       message: "User registered successfully!",
@@ -62,6 +94,14 @@ export const registerUser = async (req, res) => {
       code: error.code,
     });
 
+    // Handle duplicate email race condition
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "Email already registered.",
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Registration failed.",
@@ -69,7 +109,10 @@ export const registerUser = async (req, res) => {
   }
 };
 
-// POST: Login an existing user
+// ==========================================
+// LOGIN USER
+// ==========================================
+
 export const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body ?? {};
@@ -99,7 +142,7 @@ export const loginUser = async (req, res) => {
       });
     }
 
-    // 3. Compare entered password with hashed password
+    // 3. Compare password
     const isPasswordCorrect = await bcrypt.compare(password, user.password);
 
     if (!isPasswordCorrect) {
@@ -109,20 +152,19 @@ export const loginUser = async (req, res) => {
       });
     }
 
-    // 4. Generate JWT token
-    const token = jwt.sign({ userId: user._id }, process.env.JWT_SECRET, {
-      expiresIn: "15m",
-    });
+    // 4. Revoke previous refresh token from this browser
+    const previousRefreshToken = req.cookies?.refreshToken;
 
-    res.cookie("accessToken", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-      maxAge: 15 * 60 * 1000,
-      path: "/",
-    });
+    if (typeof previousRefreshToken === "string") {
+      await RefreshToken.deleteOne({
+        tokenHash: hashToken(previousRefreshToken),
+      });
+    }
 
-    // 5. Send response
+    // 5. Generate access token and refresh token
+    await issueTokens(user._id, res);
+
+    // 6. Send response
     return res.status(200).json({
       success: true,
       message: "Login successful!",
@@ -148,7 +190,10 @@ export const loginUser = async (req, res) => {
   }
 };
 
-// GET: Get currently logged-in user
+// ==========================================
+// GET CURRENT USER
+// ==========================================
+
 export const getCurrentUser = async (req, res) => {
   try {
     const user = await User.findById(req.user.userId).select("_id name email");
@@ -181,15 +226,94 @@ export const getCurrentUser = async (req, res) => {
   }
 };
 
-export const logoutUser = async (req, res) => {
+// ==========================================
+// REFRESH ACCESS TOKEN
+// ==========================================
+
+export const refreshAccessToken = async (req, res) => {
   try {
-    res.clearCookie("accessToken", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-      path: "/",
+    // 1. Get refresh token from cookie
+    const refreshToken = req.cookies?.refreshToken;
+
+    if (typeof refreshToken !== "string" || !refreshToken) {
+      return res.status(401).json({
+        success: false,
+        message: "Refresh token is missing.",
+        code: "SESSION_EXPIRED",
+      });
+    }
+
+    // 2. Hash the received refresh token
+    const tokenHash = hashToken(refreshToken);
+
+    // 3. Find and consume the existing token atomically
+    const storedToken = await RefreshToken.findOneAndDelete({
+      tokenHash,
+      expiresAt: { $gt: new Date() },
     });
 
+    if (!storedToken) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired refresh token.",
+        code: "SESSION_EXPIRED",
+      });
+    }
+
+    // 4. Verify that user still exists
+    const user = await User.findById(storedToken.userId).select("_id");
+
+    if (!user) {
+      clearAuthCookies(res);
+
+      return res.status(401).json({
+        success: false,
+        message: "User no longer exists.",
+        code: "SESSION_EXPIRED",
+      });
+    }
+
+    // 5. Generate and store new tokens
+    await issueTokens(user._id, res);
+
+    // 6. Send response
+    return res.status(200).json({
+      success: true,
+      message: "Session renewed successfully.",
+    });
+  } catch (error) {
+    console.error("Token refresh failed:", {
+      name: error.name,
+      code: error.code,
+    });
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to renew session.",
+    });
+  }
+};
+
+// ==========================================
+// LOGOUT USER
+// ==========================================
+
+export const logoutUser = async (req, res) => {
+  try {
+    // 1. Get refresh token from cookie
+    const refreshToken = req.cookies?.refreshToken;
+
+    // 2. Revoke refresh token from MongoDB
+    if (typeof refreshToken === "string") {
+      await RefreshToken.deleteOne({
+        tokenHash: hashToken(refreshToken),
+      });
+    }
+
+    // 3. Clear both authentication cookies
+    clearAuthCookies(res);
+
+    // 4. Send response
     return res.status(200).json({
       success: true,
       message: "Logged out successfully!",

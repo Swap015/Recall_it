@@ -1,5 +1,11 @@
 
-import { useCallback, useEffect, useState } from "react";
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+} from "react";
+
 import AuthContext from "./authContext";
 import api from "../services/api";
 
@@ -7,31 +13,104 @@ const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
 
-    // Check whether user is logged in
+    const authVersion = useRef(0);
+
+    // ==========================================
+    // CHECK AUTHENTICATION
+    // ==========================================
+
     const checkAuth = useCallback(async () => {
+        const currentVersion = ++authVersion.current;
+
+        setLoading(true);
+
         try {
             const response = await api.get("/auth/me");
-            setUser(response.data.user);
 
-        } catch  {
-            setUser(null);
+            if (currentVersion === authVersion.current) {
+                setUser(response.data.user);
+            }
+        } catch (error) {
+            if (currentVersion !== authVersion.current) {
+                return;
+            }
+
+            if (error.response?.status === 401) {
+                setUser(null);
+            } else {
+                console.error(
+                    "Authentication check failed:",
+                    error.message
+                );
+            }
         } finally {
-            setLoading(false);
+            if (currentVersion === authVersion.current) {
+                setLoading(false);
+            }
         }
     }, []);
 
+    // ==========================================
+    // HANDLE EXPIRED SESSION
+    // ==========================================
 
-    // Logout user
+    useEffect(() => {
+        const handleSessionExpired = () => {
+            authVersion.current += 1;
+
+            setUser(null);
+            setLoading(false);
+        };
+
+        window.addEventListener(
+            "session-expired",
+            handleSessionExpired
+        );
+
+        return () => {
+            window.removeEventListener(
+                "session-expired",
+                handleSessionExpired
+            );
+        };
+    }, []);
+
+    // ==========================================
+    // LOGOUT USER
+    // ==========================================
+
     const logout = async () => {
-        await api.post("/auth/logout");
+        try {
+            // Backend revokes the refresh token
+            // and clears both authentication cookies.
+            await api.post("/auth/logout");
 
-        setUser(null);
+            authVersion.current += 1;
+
+            setUser(null);
+            setLoading(false);
+        } catch (error) {
+            console.error("Logout failed:", error.message);
+
+            throw error;
+        }
     };
 
-    // Run when application starts
+    // ==========================================
+    // CHECK SESSION ON APPLICATION START
+    // ==========================================
+
     useEffect(() => {
         checkAuth();
+
+        return () => {
+            authVersion.current += 1;
+        };
     }, [checkAuth]);
+
+    // ==========================================
+    // AUTH CONTEXT PROVIDER
+    // ==========================================
 
     return (
         <AuthContext.Provider

@@ -7,10 +7,12 @@ const authMiddleware = async (req, res, next) => {
     // 1. Get access token from cookies
     const token = req.cookies?.accessToken;
 
+    // Missing or expired access token cookie
     if (!token || typeof token !== "string") {
       return res.status(401).json({
         success: false,
-        message: "Access denied. Please log in.",
+        message: "Access token is missing or expired.",
+        code: "ACCESS_TOKEN_EXPIRED",
       });
     }
 
@@ -26,12 +28,15 @@ const authMiddleware = async (req, res, next) => {
 
     // 4. Validate decoded user ID
     if (
+      typeof decoded !== "object" ||
+      decoded === null ||
       typeof decoded.userId !== "string" ||
-      !mongoose.isValidObjectId(decoded.userId)
+      !mongoose.isObjectIdOrHexString(decoded.userId)
     ) {
       return res.status(401).json({
         success: false,
-        message: "Invalid token.",
+        message: "Invalid access token.",
+        code: "INVALID_TOKEN",
       });
     }
 
@@ -42,6 +47,7 @@ const authMiddleware = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: "User no longer exists. Please log in again.",
+        code: "SESSION_EXPIRED",
       });
     }
 
@@ -50,22 +56,28 @@ const authMiddleware = async (req, res, next) => {
       userId: user._id.toString(),
     };
 
-    // 7. Continue
+    // 7. Continue to the protected controller
     return next();
   } catch (error) {
-    // Expected JWT authentication errors
-    if (
-      error.name === "TokenExpiredError" ||
-      error.name === "JsonWebTokenError" ||
-      error.name === "NotBeforeError"
-    ) {
+    // 8. Access token has expired
+    if (error.name === "TokenExpiredError") {
       return res.status(401).json({
         success: false,
-        message: "Invalid or expired token.",
+        message: "Access token expired.",
+        code: "ACCESS_TOKEN_EXPIRED",
       });
     }
 
-    // Unexpected internal errors
+    // 9. Invalid or malformed JWT
+    if (error.name === "JsonWebTokenError" || error.name === "NotBeforeError") {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid access token.",
+        code: "INVALID_TOKEN",
+      });
+    }
+
+    // 10. Unexpected internal errors
     console.error("Authentication middleware error:", {
       name: error.name,
       code: error.code,
