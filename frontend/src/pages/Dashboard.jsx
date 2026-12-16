@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router";
 
 import {
@@ -260,7 +260,14 @@ function Dashboard() {
   // FETCH DASHBOARD DATA
   // ==================================================
 
-  const fetchDashboard = useCallback(async (signal) => {
+  const activeLoad = useRef(null);
+
+  const fetchDashboard = useCallback(async () => {
+    // A retry or saved memory can start a new load before the previous one finishes.
+    activeLoad.current?.abort();
+    const controller = new AbortController();
+    activeLoad.current = controller;
+    const { signal } = controller;
 
     setLoading(true);
     setFailedResources([]);
@@ -268,11 +275,11 @@ function Dashboard() {
     try {
       const responses = await Promise.allSettled(
         resources.map((resource) =>
-          api.get(resource.endpoint, { signal })
+          api.get(resource.endpoint, { signal, timeout: 12000 })
         )
       );
 
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
 
       const updatedData = {};
       const failures = [];
@@ -310,14 +317,14 @@ function Dashboard() {
 
     } catch {
 
-      if (!signal?.aborted) {
+      if (!signal.aborted) {
         setFailedResources(
           resources.map((resource) => resource.key)
         );
       }
 
     } finally {
-      if (!signal?.aborted) {
+      if (!signal.aborted) {
         setLoading(false);
       }
     }
@@ -326,13 +333,8 @@ function Dashboard() {
 
 
   useEffect(() => {
-
-    const controller = new AbortController();
-
-    fetchDashboard(controller.signal);
-
-    return () => controller.abort();
-
+    void fetchDashboard();
+    return () => activeLoad.current?.abort();
   }, [fetchDashboard]);
 
 
@@ -473,8 +475,7 @@ function Dashboard() {
   );
 
 
-  const sevenDaysAgo =
-    Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
   const addedThisWeek = recentActivity.filter((activity) => {
     const timestamp = Date.parse(activity.date);

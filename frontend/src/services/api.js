@@ -1,120 +1,88 @@
 import axios from "axios";
 
-// ==========================================
-// AXIOS CONFIGURATION
-// ==========================================
-
-const axiosConfig = {
+const options = {
   baseURL: import.meta.env.VITE_API_URL,
   withCredentials: true,
 };
 
-// Main Axios instance
-const api = axios.create(axiosConfig);
+const api = axios.create(options);
+const refreshApi = axios.create(options);
+const excluded = ["/auth/login", "/auth/register", "/auth/logout", "/auth/refresh"];
 
-// Separate instance for token renewal
-const refreshApi = axios.create(axiosConfig);
-
-// Shared refresh request
 let refreshPromise = null;
+let generation = 0;
+let renewal = 0;
 
-// ==========================================
-// SESSION EXPIRATION EVENT
-// ==========================================
+// Ignore late failures from an earlier login or logout.
+export function sessionChanged() {
+  generation += 1;
+}
 
-const notifySessionExpired = () => {
+function expireSession() {
+  sessionChanged();
   window.dispatchEvent(new Event("session-expired"));
-};
+}
 
-// ==========================================
-// REFRESH SESSION
-// ==========================================
+api.interceptors.request.use((config) => {
+  config._session = generation;
+  config._renewal = renewal;
+  return config;
+}, undefined, { synchronous: true });
 
-export const refreshSession = () => {
-  // Reuse an ongoing refresh request
+export function refreshSession() {
   if (!refreshPromise) {
-    refreshPromise = refreshApi.post("/auth/refresh").finally(() => {
-      refreshPromise = null;
-    });
+    refreshPromise = refreshApi
+      .post("/auth/refresh", {}, { timeout: 15000 })
+      .then((response) => {
+        renewal += 1;
+        return response;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
-
   return refreshPromise;
-};
-
-// ==========================================
-// RESPONSE INTERCEPTOR
-// ==========================================
+}
 
 api.interceptors.response.use(
-  // Successful response
   (response) => response,
-
-  // Failed response
   async (error) => {
-    const originalRequest = error.config;
-    const status = error.response?.status;
-    const code = error.response?.data?.code;
+    const request = error.config;
+    if (!request || error.response?.status !== 401) throw error;
 
-    if (!originalRequest || status !== 401) {
-      return Promise.reject(error);
+    const stale = () => request.signal?.aborted || request._session !== generation;
+    const path = (request.url || "").split("?")[0].replace(/\/$/, "");
+
+    if (stale() || excluded.some((route) => path.endsWith(route))) {
+      throw error;
     }
 
-    // Do not refresh authentication endpoints
-    const excludedRoutes = [
-      "/auth/login",
-      "/auth/register",
-      "/auth/refresh",
-      "/auth/logout",
-    ];
-
-    const requestPath = (originalRequest.url || "")
-      .split("?")[0]
-      .replace(/\/$/, "");
-
-    const isExcludedRoute = excludedRoutes.some((route) =>
-      requestPath.endsWith(route),
-    );
-
-    if (isExcludedRoute) {
-      return Promise.reject(error);
-    }
-
-    // Invalid token or deleted user
+    const code = error.response.data?.code;
     if (code === "INVALID_TOKEN" || code === "SESSION_EXPIRED") {
-      notifySessionExpired();
-
-      return Promise.reject(error);
+      expireSession();
+      throw error;
     }
 
-    // Only refresh expired or missing access tokens
-    if (code !== "ACCESS_TOKEN_EXPIRED") {
-      return Promise.reject(error);
+    if (code !== "ACCESS_TOKEN_EXPIRED") throw error;
+    if (request._retry) {
+      expireSession();
+      throw error;
     }
+    request._retry = true;
 
-    // Prevent infinite retry loops
-    if (originalRequest._retry) {
-      notifySessionExpired();
-
-      return Promise.reject(error);
-    }
-
-    originalRequest._retry = true;
-
-    try {
-      // Renew access and refresh tokens
-      await refreshSession();
-    } catch (refreshError) {
-      // Only clear authentication for genuine session expiry
-      if (refreshError.response?.status === 401) {
-        notifySessionExpired();
+    // Another request may have renewed the cookies before this 401 arrived.
+    if (request._renewal === renewal) {
+      try {
+        await refreshSession();
+      } catch (failure) {
+        if (!stale() && failure.response?.status === 401) expireSession();
+        throw failure;
       }
-
-      return Promise.reject(refreshError);
     }
 
-    // Retry the original failed request
-    return api(originalRequest);
-  },
+    if (stale()) throw new axios.CanceledError("Session changed or request canceled");
+    return api(request);
+  }
 );
 
 export default api;

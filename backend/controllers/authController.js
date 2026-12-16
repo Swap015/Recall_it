@@ -11,6 +11,59 @@ import {
 } from "../services/tokenService.js";
 
 // ==========================================
+// CONFIGURATION
+// ==========================================
+
+const BCRYPT_SALT_ROUNDS = 10;
+
+const MIN_PASSWORD_LENGTH = 8;
+
+const MAX_PASSWORD_BYTES = 72;
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ==========================================
+// HELPER FUNCTIONS
+// ==========================================
+
+// Return only public user information.
+
+const formatUser = (user) => ({
+  id: user._id.toString(),
+  name: user.name,
+  email: user.email,
+});
+
+// Log unexpected errors without exposing
+// passwords, tokens or database details.
+
+const logAuthError = (message, error) => {
+  console.error(message, {
+    name: error?.name,
+    code: error?.code,
+  });
+};
+
+// Standard authentication error response.
+
+const sendError = (res, status, message, code) => {
+  return res.status(status).json({
+    success: false,
+    message,
+    ...(code && { code }),
+  });
+};
+
+// Expired or unavailable refresh session.
+
+const sendSessionExpired = (
+  res,
+  message = "Session expired. Please log in again.",
+) => {
+  return sendError(res, 401, message, "SESSION_EXPIRED");
+};
+
+// ==========================================
 // REGISTER USER
 // ==========================================
 
@@ -18,7 +71,8 @@ export const registerUser = async (req, res) => {
   try {
     const { name, email, password } = req.body ?? {};
 
-    // 1. Validate input
+    // 1. Validate required fields
+
     if (
       typeof name !== "string" ||
       !name.trim() ||
@@ -27,86 +81,83 @@ export const registerUser = async (req, res) => {
       typeof password !== "string" ||
       !password
     ) {
-      return res.status(400).json({
-        success: false,
-        message: "All fields are required.",
-      });
+      return sendError(res, 400, "All fields are required.");
     }
 
-    // 2. Validate password
-    if (password.length < 8) {
-      return res.status(400).json({
-        success: false,
-        message: "Password must be at least 8 characters.",
-      });
-    }
+    // 2. Normalize user input
 
-    if (Buffer.byteLength(password, "utf8") > 72) {
-      return res.status(400).json({
-        success: false,
-        message: "Password is too long.",
-      });
-    }
+    const normalizedName = name.trim();
 
-    // 3. Normalize and validate email
     const normalizedEmail = email.trim().toLowerCase();
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a valid email address.",
-      });
+    // 3. Validate email
+
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      return sendError(res, 400, "Please enter a valid email address.");
     }
 
-    // 4. Check whether user already exists
-    const existingUser = await User.findOne({
+    // 4. Validate minimum password length
+
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return sendError(
+        res,
+        400,
+        `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
+      );
+    }
+
+    // 5. Validate bcrypt password byte limit
+
+    if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+      return sendError(res, 400, "Password is too long.");
+    }
+
+    // 6. Check whether email already exists
+
+    const existingUser = await User.exists({
       email: normalizedEmail,
     });
 
     if (existingUser) {
-      return res.status(409).json({
-        success: false,
-        message: "Email already registered.",
-      });
+      return sendError(res, 409, "Email already registered.");
     }
 
-    // 5. Hash password
-    const hashedPassword = await bcrypt.hash(password, 10);
+    // 7. Hash password
 
-    // 6. Create user
+    const hashedPassword = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
+
+    // 8. Create user
+
     const user = await User.create({
-      name: name.trim(),
+      name: normalizedName,
       email: normalizedEmail,
       password: hashedPassword,
     });
 
-    // 7. Send response
+    // 9. Send response
+
     return res.status(201).json({
       success: true,
       message: "User registered successfully!",
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
-    console.error("Registration error:", {
-      name: error.name,
-      code: error.code,
-    });
+    // Handle simultaneous registrations
+    // using the same email.
 
-    if (error.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message: "Email already registered.",
-      });
+    if (error?.code === 11000) {
+      return sendError(res, 409, "Email already registered.");
     }
 
-    return res.status(500).json({
-      success: false,
-      message: "Registration failed.",
-    });
+    // Mongoose schema validation failure
+
+    if (error?.name === "ValidationError") {
+      return sendError(res, 400, "Invalid registration details.");
+    }
+
+    logAuthError("Registration failed.", error);
+
+    return sendError(res, 500, "Registration failed. Please try again.");
   }
 };
 
@@ -118,70 +169,74 @@ export const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body ?? {};
 
-    // 1. Validate input
+    // 1. Validate required fields
+
     if (
       typeof email !== "string" ||
       !email.trim() ||
       typeof password !== "string" ||
       !password
     ) {
-      return res.status(400).json({
-        success: false,
-        message: "Email and password are required.",
-      });
+      return sendError(res, 400, "Email and password are required.");
     }
 
-    // 2. Find user
+    // 2. Normalize email
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    // 3. Validate credentials format
+
+    if (
+      !EMAIL_REGEX.test(normalizedEmail) ||
+      Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES
+    ) {
+      return sendError(res, 401, "Invalid email or password.");
+    }
+
+    // 4. Find user and explicitly select password
+
     const user = await User.findOne({
-      email: email.toLowerCase().trim(),
-    }).select("+password");
+      email: normalizedEmail,
+    })
+      .select("_id name email +password")
+      .lean();
 
     if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password.",
-      });
+      return sendError(res, 401, "Invalid email or password.");
     }
 
-    // 3. Compare password
+    // 5. Verify password
+
     const isPasswordCorrect = await bcrypt.compare(password, user.password);
 
     if (!isPasswordCorrect) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password.",
-      });
+      return sendError(res, 401, "Invalid email or password.");
     }
 
-    // 4. Revoke previous refresh token from browser
-    await revokeRefreshToken(req.cookies?.refreshToken);
+    // 6. Revoke the previous browser session
 
-    // 5. Generate access JWT and refresh JWT
+    const previousRefreshToken = req.cookies?.refreshToken;
+
+    if (typeof previousRefreshToken === "string" && previousRefreshToken) {
+      await revokeRefreshToken(previousRefreshToken);
+    }
+
+    // 7. Issue access and refresh tokens
+
     await issueTokens(user._id, res);
 
-    // 6. Send response
+    // 8. Return user details directly so the
+    // frontend can update authentication state.
+
     return res.status(200).json({
       success: true,
       message: "Login successful!",
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
-    console.error("Login error:", {
-      name: error.name,
-      code: error.code,
-      ...(process.env.NODE_ENV !== "production" && {
-        message: error.message,
-      }),
-    });
+    logAuthError("Login failed.", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Login failed.",
-    });
+    return sendError(res, 500, "Login failed. Please try again.");
   }
 };
 
@@ -189,36 +244,24 @@ export const loginUser = async (req, res) => {
 // GET CURRENT USER
 // ==========================================
 
-export const getCurrentUser = async (req, res) => {
-  try {
-    const user = await User.findById(req.user.userId).select("_id name email");
+export const getCurrentUser = (req, res) => {
+  // The authentication middleware has already
+  // verified the token and fetched user details.
 
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found.",
-      });
-    }
-
-    return res.status(200).json({
-      success: true,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-      },
-    });
-  } catch (error) {
-    console.error("Get current user error:", {
-      name: error.name,
-      code: error.code,
-    });
-
-    return res.status(500).json({
-      success: false,
-      message: "Failed to fetch user.",
-    });
+  if (!req.user?.userId) {
+    return sendSessionExpired(res);
   }
+
+  const { userId, name, email } = req.user;
+
+  return res.status(200).json({
+    success: true,
+    user: {
+      id: userId,
+      name,
+      email,
+    },
+  });
 };
 
 // ==========================================
@@ -227,78 +270,89 @@ export const getCurrentUser = async (req, res) => {
 
 export const refreshAccessToken = async (req, res) => {
   try {
-    // 1. Get refresh token from cookie
+    // 1. Read refresh token from HTTP-only cookie
+
     const refreshToken = req.cookies?.refreshToken;
 
     if (typeof refreshToken !== "string" || !refreshToken) {
-      return res.status(401).json({
-        success: false,
-        message: "Refresh token is missing.",
-        code: "SESSION_EXPIRED",
-      });
+      return sendSessionExpired(res, "Refresh token is missing.");
     }
 
-    // 2. Verify refresh JWT
+    // 2. Verify refresh token
+
     const decoded = verifyRefreshToken(refreshToken);
 
     if (!decoded) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid or expired refresh token.",
-        code: "SESSION_EXPIRED",
-      });
+      clearAuthCookies(res);
+
+      return sendSessionExpired(res, "Invalid or expired refresh token.");
     }
 
     // 3. Verify that the user still exists
-    const user = await User.findById(decoded.userId).select("_id");
+
+    const user = await User.exists({
+      _id: decoded.userId,
+    });
 
     if (!user) {
       await revokeRefreshToken(refreshToken);
 
       clearAuthCookies(res);
 
-      return res.status(401).json({
-        success: false,
-        message: "User no longer exists.",
-        code: "SESSION_EXPIRED",
-      });
+      return sendSessionExpired(res, "User no longer exists.");
     }
 
-    // 4. Find and consume old refresh session
+    // 4. Atomically consume the existing
+    // refresh session.
+
     const storedToken = await RefreshToken.findOneAndDelete({
       _id: decoded.jti,
       userId: decoded.userId,
       expiresAt: {
         $gt: new Date(),
       },
-    });
+    })
+      .select("_id")
+      .lean();
 
     if (!storedToken) {
-      return res.status(401).json({
-        success: false,
-        message: "Refresh token expired or already revoked.",
-        code: "SESSION_EXPIRED",
-      });
+      // Do not clear cookies here. Another
+      // concurrent request may already have
+      // rotated this refresh token.
+
+      return sendSessionExpired(
+        res,
+        "Refresh token expired or already revoked.",
+      );
     }
 
-    // 5. Generate new access and refresh JWTs
+    // 5. Issue a new token pair
+
     await issueTokens(user._id, res);
 
-    // 6. Send response
+    // 6. Send success response
+
     return res.status(200).json({
       success: true,
       message: "Session renewed successfully.",
     });
   } catch (error) {
-    console.error("Token refresh failed:", {
-      name: error.name,
-      code: error.code,
-    });
+    // Support token services that throw
+    // verification errors.
 
-    return res.status(500).json({
-      success: false,
-      message: "Unable to renew session.",
-    });
+    if (
+      error?.name === "TokenExpiredError" ||
+      error?.name === "JsonWebTokenError" ||
+      error?.name === "NotBeforeError"
+    ) {
+      clearAuthCookies(res);
+
+      return sendSessionExpired(res, "Invalid or expired refresh token.");
+    }
+
+    logAuthError("Token refresh failed.", error);
+
+    return sendError(res, 500, "Unable to renew session.");
   }
 };
 
@@ -308,29 +362,29 @@ export const refreshAccessToken = async (req, res) => {
 
 export const logoutUser = async (req, res) => {
   try {
-    // 1. Get refresh token
+    // 1. Read refresh token
+
     const refreshToken = req.cookies?.refreshToken;
 
-    // 2. Revoke refresh session from MongoDB
-    await revokeRefreshToken(refreshToken);
+    // 2. Revoke the stored refresh session
 
-    // 3. Clear both authentication cookies
+    if (typeof refreshToken === "string" && refreshToken) {
+      await revokeRefreshToken(refreshToken);
+    }
+
+    // 3. Clear authentication cookies
+
     clearAuthCookies(res);
 
-    // 4. Send response
+    // 4. Send success response
+
     return res.status(200).json({
       success: true,
       message: "Logged out successfully!",
     });
   } catch (error) {
-    console.error("Logout error:", {
-      name: error.name,
-      code: error.code,
-    });
+    logAuthError("Logout failed.", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Logout failed.",
-    });
+    return sendError(res, 500, "Logout failed. Please try again.");
   }
 };

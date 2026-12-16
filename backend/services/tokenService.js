@@ -18,6 +18,7 @@ export const generateAccessToken = (userId) => {
     },
     process.env.JWT_SECRET,
     {
+      algorithm: "HS256",
       expiresIn: ACCESS_TOKEN_EXPIRY / 1000,
     },
   );
@@ -35,6 +36,7 @@ export const generateRefreshToken = (userId, tokenId) => {
     },
     process.env.JWT_REFRESH_SECRET,
     {
+      algorithm: "HS256",
       expiresIn: REFRESH_TOKEN_EXPIRY / 1000,
       jwtid: tokenId.toString(),
     },
@@ -63,6 +65,7 @@ export const verifyRefreshToken = (token) => {
       typeof decoded !== "object" ||
       decoded === null ||
       decoded.type !== "refresh" ||
+      !Number.isFinite(decoded.exp) ||
       typeof decoded.userId !== "string" ||
       typeof decoded.jti !== "string" ||
       !mongoose.isObjectIdOrHexString(decoded.userId) ||

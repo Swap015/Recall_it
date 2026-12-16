@@ -223,7 +223,7 @@ const KnowledgeNetwork = () => {
 
 function Login() {
     const navigate = useNavigate();
-    const { checkAuth } = useAuth();
+    const { setUser } = useAuth();
 
     const [formData, setFormData] = useState({
         email: "",
@@ -259,18 +259,28 @@ function Login() {
         try {
             setLoading(true);
 
-            await api.post("/auth/login", {
+            const response = await api.post("/auth/login", {
                 email: formData.email.trim().toLowerCase(),
                 password: formData.password,
-            });
+            }, { timeout: 15000 });
 
-            await checkAuth();
+            if (!response.data?.user?.id) {
+                setError("Could not confirm your login. Please reload the page.");
+                return;
+            }
 
-            navigate("/dashboard");
+            setUser(response.data.user);
+
+            navigate("/dashboard", { replace: true });
         } catch (error) {
+            if (["ECONNABORTED", "ETIMEDOUT"].includes(error.code)) {
+                setError("Sign-in took too long. Reload to check your session.");
+                return;
+            }
+
             setError(
                 error.response?.data?.message ||
-                    "Login failed. Please try again."
+                "Login failed. Please try again."
             );
         } finally {
             setLoading(false);
