@@ -76,31 +76,20 @@ export default function AuthProvider({ children }) {
             setAuthError(false);
         };
         window.addEventListener("session-expired", onExpiry);
-        void checkAuth();
+        // Skip the initial request if the provider unmounts before it starts.
+        let mounted = true;
+        queueMicrotask(() => {
+            if (mounted) void checkAuth();
+        });
         return () => {
+            mounted = false;
             window.removeEventListener("session-expired", onExpiry);
             cancelCheck();
         };
     }, [cancelCheck, checkAuth]);
 
-    if (authError) {
-        return (
-            <main className="grid min-h-screen place-content-center gap-4 p-6 text-center">
-                <h1 className="text-2xl font-semibold">Unable to connect to RecallIt</h1>
-                <p role="alert">We couldn’t check your session. The server may still be starting.</p>
-                <button
-                    type="button"
-                    onClick={checkAuth}
-                    className="rounded-lg bg-indigo-600 px-6 py-3 text-white"
-                >
-                    Try again
-                </button>
-            </main>
-        );
-    }
-
     return (
-        <AuthContext.Provider value={{ user, setUser, loading, checkAuth, logout }}>
+        <AuthContext.Provider value={{ user, setUser, loading, authError, checkAuth, logout }}>
             {children}
         </AuthContext.Provider>
     );

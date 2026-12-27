@@ -1,4 +1,4 @@
-
+import { useAuth } from "../context/useAuth";
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router";
 import api from "../services/api";
@@ -220,6 +220,7 @@ const KnowledgeNetwork = () => {
 // ==========================================
 
 function Register() {
+    const { loading: checkingSession } = useAuth();
     const navigate = useNavigate();
     const redirectTimer = useRef(null);
 
@@ -263,7 +264,7 @@ function Register() {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        if (isDisabled) return;
+        if (isDisabled || checkingSession) return;
 
         setError("");
         setSuccess("");
@@ -784,7 +785,7 @@ function Register() {
                             {/* Submit button */}
                             <button
                                 type="submit"
-                                disabled={isDisabled}
+                                disabled={checkingSession || isDisabled}
                                 className="
                                     group flex h-12 w-full
                                     items-center justify-center
@@ -804,7 +805,7 @@ function Register() {
                                     disabled:opacity-60
                                 "
                             >
-                                {loading ? (
+                                {checkingSession ? "Checking session…" : loading ? (
                                     <>
                                         <Loader2
                                             size={18}

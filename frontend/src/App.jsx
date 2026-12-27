@@ -1,18 +1,18 @@
-
+import { lazy } from "react";
 import { Routes, Route, Navigate } from "react-router";
 
 import Login from "./pages/Login";
 import Register from "./pages/Register";
-import Dashboard from "./pages/Dashboard";
 
 import ProtectedRoute from "./components/ProtectedRoute";
 import PublicRoute from "./components/PublicRoute";
-import Memories from "./pages/Memories";
-import Documents from "./pages/Documents";
-import Search from "./pages/Search";
-import Chat from "./pages/Chat";
-import YouTube from "./pages/YouTube";
 
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Memories = lazy(() => import("./pages/Memories"));
+const Documents = lazy(() => import("./pages/Documents"));
+const Search = lazy(() => import("./pages/Search"));
+const Chat = lazy(() => import("./pages/Chat"));
+const YouTube = lazy(() => import("./pages/YouTube"));
 
 function App() {
   return (
@@ -40,7 +40,7 @@ function App() {
       {/* Default route */}
       <Route
         path="/"
-        element={<Navigate to="/dashboard" replace />}
+        element={<Navigate to="/login" replace />}
       />
 
       {/* Unknown routes */}

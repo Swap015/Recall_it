@@ -1,22 +1,22 @@
 import { Navigate, Outlet } from "react-router";
 import { useAuth } from "../context/useAuth";
-import SessionLoader from "./SessionLoader";
 
-function PublicRoute() {
-    const { user, loading } = useAuth();
+export default function PublicRoute() {
+    const { user, authError, checkAuth } = useAuth();
 
-    // Wait for authentication check
-    if (loading) {
-        return <SessionLoader />;
-    }
+    if (user) return <Navigate to="/dashboard" replace />;
 
-    // Already logged in? Go to dashboard
-    if (user) {
-        return <Navigate to="/dashboard" replace />;
-    }
-
-    // Otherwise, allow access
-    return <Outlet />;
+    return (
+        <>
+            {authError && (
+                <div role="alert" className="bg-amber-50 p-3 text-center text-sm text-amber-900">
+                    We couldn’t check your session. You can still sign in or{" "}
+                    <button type="button" className="underline" onClick={checkAuth}>
+                        try again
+                    </button>.
+                </div>
+            )}
+            <Outlet />
+        </>
+    );
 }
-
-export default PublicRoute;

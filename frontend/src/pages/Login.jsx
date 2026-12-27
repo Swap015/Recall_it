@@ -223,7 +223,7 @@ const KnowledgeNetwork = () => {
 
 function Login() {
     const navigate = useNavigate();
-    const { setUser } = useAuth();
+    const { setUser, loading: checkingSession } = useAuth();
 
     const [formData, setFormData] = useState({
         email: "",
@@ -252,7 +252,7 @@ function Login() {
     const handleSubmit = async (e) => {
         e.preventDefault();
 
-        if (loading) return;
+        if (loading || checkingSession) return;
 
         setError("");
 
@@ -681,7 +681,7 @@ function Login() {
                             {/* Submit button */}
                             <button
                                 type="submit"
-                                disabled={loading}
+                                disabled={checkingSession || loading}
                                 className="
                                     group flex h-12 w-full
                                     items-center justify-center
@@ -701,7 +701,7 @@ function Login() {
                                     disabled:opacity-60
                                 "
                             >
-                                {loading ? (
+                                {checkingSession ? "Checking session…" : loading ? (
                                     <>
                                         <Loader2
                                             size={18}
