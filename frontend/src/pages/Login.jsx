@@ -1,7 +1,7 @@
 
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
-import api from "../services/api";
+import api, { waitForPendingRefresh } from "../services/api";
 import { useAuth } from "../context/useAuth";
 
 import {
@@ -223,7 +223,7 @@ const KnowledgeNetwork = () => {
 
 function Login() {
     const navigate = useNavigate();
-    const { setUser } = useAuth();
+    const { setUser, beginLogin } = useAuth();
 
     const [formData, setFormData] = useState({
         email: "",
@@ -259,10 +259,12 @@ function Login() {
         try {
             setLoading(true);
 
+            beginLogin();
+            await waitForPendingRefresh();
             const response = await api.post("/auth/login", {
                 email: formData.email.trim().toLowerCase(),
                 password: formData.password,
-            }, { timeout: 15000 });
+            }, { timeout: 75000 });
 
             if (!response.data?.user?.id) {
                 setError("Could not confirm your login. Please reload the page.");
