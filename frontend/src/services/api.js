@@ -29,6 +29,11 @@ api.interceptors.request.use((config) => {
   return config;
 }, undefined, { synchronous: true });
 
+// Finish any cookie rotation already in flight before signing in.
+export async function waitForPendingRefresh() {
+  if (refreshPromise) await refreshPromise.catch(() => {});
+}
+
 export function refreshSession() {
   if (!refreshPromise) {
     refreshPromise = refreshApi

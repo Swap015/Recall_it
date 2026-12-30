@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AuthContext from "./authContext";
 import api, { sessionChanged } from "../services/api";
 
-const SESSION_LIMIT_MS = 15000;
+// Allow a sleeping backend to start without blocking public forms.
+const SESSION_LIMIT_MS = 75000;
 
 export default function AuthProvider({ children }) {
     const [user, updateUser] = useState(null);
@@ -17,6 +18,12 @@ export default function AuthProvider({ children }) {
         clearTimeout(check.timer);
         check.controller.abort();
     }, []);
+
+    const beginLogin = useCallback(() => {
+        cancelCheck();
+        setLoading(false);
+        setAuthError(false);
+    }, [cancelCheck]);
 
     const setUser = useCallback((value) => {
         cancelCheck();
@@ -83,24 +90,8 @@ export default function AuthProvider({ children }) {
         };
     }, [cancelCheck, checkAuth]);
 
-    if (authError) {
-        return (
-            <main className="grid min-h-screen place-content-center gap-4 p-6 text-center">
-                <h1 className="text-2xl font-semibold">Unable to connect to RecallIt</h1>
-                <p role="alert">We couldn’t check your session. The server may still be starting.</p>
-                <button
-                    type="button"
-                    onClick={checkAuth}
-                    className="rounded-lg bg-indigo-600 px-6 py-3 text-white"
-                >
-                    Try again
-                </button>
-            </main>
-        );
-    }
-
     return (
-        <AuthContext.Provider value={{ user, setUser, loading, checkAuth, logout }}>
+        <AuthContext.Provider value={{ user, setUser, loading, authError, checkAuth, logout, beginLogin }}>
             {children}
         </AuthContext.Provider>
     );

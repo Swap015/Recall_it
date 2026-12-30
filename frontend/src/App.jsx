@@ -20,6 +20,7 @@ function App() {
 
       {/* Public routes */}
       <Route element={<PublicRoute />}>
+        <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
       </Route>
@@ -36,12 +37,6 @@ function App() {
         <Route path="/youtube" element={<YouTube />} />
 
       </Route>
-
-      {/* Default route */}
-      <Route
-        path="/"
-        element={<Navigate to="/dashboard" replace />}
-      />
 
       {/* Unknown routes */}
       <Route
