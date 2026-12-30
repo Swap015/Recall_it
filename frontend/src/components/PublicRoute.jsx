@@ -1,22 +1,11 @@
 import { Navigate, Outlet } from "react-router";
 import { useAuth } from "../context/useAuth";
-import SessionLoader from "./SessionLoader";
 
 function PublicRoute() {
-    const { user, loading } = useAuth();
+    const { user } = useAuth();
 
-    // Wait for authentication check
-    if (loading) {
-        return <SessionLoader />;
-    }
-
-    // Already logged in? Go to dashboard
-    if (user) {
-        return <Navigate to="/dashboard" replace />;
-    }
-
-    // Otherwise, allow access
-    return <Outlet />;
+    // Public forms remain usable while the server checks the session.
+    return user ? <Navigate to="/dashboard" replace /> : <Outlet />;
 }
 
 export default PublicRoute;

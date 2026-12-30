@@ -208,10 +208,7 @@ export const loginUser = async (req, res) => {
     }
 
     // 5. Verify password
-    console.log("User found:", !!user);
-    console.log("Input password exists:", !!password);
-    console.log("Hashed password exists:", !!user.password);
-    console.log("Password type:", typeof user.password);
+    
 
     const isPasswordCorrect = await bcrypt.compare(password, user.password);
 
