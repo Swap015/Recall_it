@@ -41,6 +41,8 @@ const logAuthError = (message, error) => {
   console.error(message, {
     name: error?.name,
     code: error?.code,
+    message: error?.message,
+    stack: error?.stack,
   });
 };
 
@@ -198,7 +200,7 @@ export const loginUser = async (req, res) => {
     const user = await User.findOne({
       email: normalizedEmail,
     })
-      .select("_id name email +password")
+      .select("_id name email password")
       .lean();
 
     if (!user) {
@@ -206,6 +208,10 @@ export const loginUser = async (req, res) => {
     }
 
     // 5. Verify password
+    console.log("User found:", !!user);
+    console.log("Input password exists:", !!password);
+    console.log("Hashed password exists:", !!user.password);
+    console.log("Password type:", typeof user.password);
 
     const isPasswordCorrect = await bcrypt.compare(password, user.password);
 
